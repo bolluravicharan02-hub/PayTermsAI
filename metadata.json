@@ -1,0 +1,6 @@
+{
+  "name": "PayTerms AI",
+  "description": "AI-powered payment-term optimization and negotiation copilot for SMEs to unlock trapped working capital, analyze buyer credit risks, and negotiate better terms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
