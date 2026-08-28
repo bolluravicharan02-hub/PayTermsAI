@@ -2,9 +2,10 @@ import React from "react";
 
 interface LandingViewProps {
   onEnterApp: () => void;
+  onOpenLogin?: () => void;
 }
 
-export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp }) => {
+export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp, onOpenLogin }) => {
   return (
     <div className="min-h-screen bg-[#f6f0e8] text-[#3a302a] flex flex-col justify-between p-6 sm:p-12">
       {/* Top Nav */}
@@ -23,13 +24,25 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp }) => {
           </div>
         </div>
 
-        <button
-          onClick={onEnterApp}
-          className="px-5 py-2.5 rounded-xl bg-[#3a302a] hover:bg-[#251e1a] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2"
-        >
-          <span>Launch Platform</span>
-          <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-        </button>
+        <div className="flex items-center gap-3">
+          {onOpenLogin && (
+            <button
+              onClick={onOpenLogin}
+              className="px-4 py-2.5 rounded-xl border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-[#3a302a] text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px] text-[#c2652a]">lock</span>
+              <span>Sign In / Personas</span>
+            </button>
+          )}
+
+          <button
+            onClick={onEnterApp}
+            className="px-5 py-2.5 rounded-xl bg-[#3a302a] hover:bg-[#251e1a] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+          >
+            <span>Launch Platform</span>
+            <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+          </button>
+        </div>
       </header>
 
       {/* Hero */}
@@ -49,12 +62,30 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp }) => {
         </p>
 
         <div className="flex flex-wrap items-center gap-4 justify-center sm:justify-start pt-2">
+          {onOpenLogin ? (
+            <button
+              onClick={onOpenLogin}
+              className="px-8 py-4 rounded-2xl bg-[#c2652a] hover:bg-[#a8521d] text-white font-bold text-sm shadow-lg shadow-[#c2652a]/25 transition-all flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[20px]">vpn_key</span>
+              <span>Sign In & Select Executive Persona</span>
+            </button>
+          ) : (
+            <button
+              onClick={onEnterApp}
+              className="px-8 py-4 rounded-2xl bg-[#c2652a] hover:bg-[#a8521d] text-white font-bold text-sm shadow-lg shadow-[#c2652a]/25 transition-all flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[20px]">explore</span>
+              <span>Open Executive Workspace</span>
+            </button>
+          )}
+
           <button
             onClick={onEnterApp}
-            className="px-8 py-4 rounded-2xl bg-[#c2652a] hover:bg-[#a8521d] text-white font-bold text-sm shadow-lg shadow-[#c2652a]/25 transition-all flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98]"
+            className="px-6 py-4 rounded-2xl border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-[#3a302a] font-bold text-sm shadow-xs transition-all flex items-center gap-2 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[20px]">explore</span>
-            <span>Open Executive Workspace</span>
+            <span className="material-symbols-outlined text-[18px]">play_circle</span>
+            <span>Direct Demo Mode</span>
           </button>
         </div>
 

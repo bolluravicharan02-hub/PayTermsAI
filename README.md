@@ -2,9 +2,9 @@
 
 # ⚡ PayTerms AI
 
-### **AI-Powered B2B Payment-Term Optimizer & Negotiation Copilot for SMEs**
+### **Autonomous B2B Credit Negotiation & Working Capital Strategist for SMEs**
 
-*Unlock trapped working capital, mitigate buyer credit default risks, and negotiate high-leverage commercial terms with enterprise buyers.*
+*Rebalance the asymmetric commercial dynamic with enterprise buyers, enforce Section 43B(h) statutory compliance, audit Master Services Agreements (MSAs), and optimize working capital terms.*
 
 <br/>
 
@@ -12,6 +12,7 @@
 [![Node.js Express](https://img.shields.io/badge/Backend-Express_4_%7C_Node.js-339933?style=flat-square&logo=node.js&logoColor=white)](https://expressjs.com/)
 [![Tailwind CSS v4](https://img.shields.io/badge/Styling-Tailwind_CSS_v4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Gemini 3.7 Flash](https://img.shields.io/badge/AI_Engine-Gemini_3.7_Flash_%2B_Failover-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev/)
+[![Razorpay Synergy](https://img.shields.io/badge/Fintech_Synergy-Razorpay_Early_Payouts-0C2340?style=flat-square&logo=razorpay&logoColor=blue)](docs/RAZORPAY_USE_CASE.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg?style=flat-square)](LICENSE)
 [![Build Status](https://img.shields.io/badge/Build-Passing-emerald.svg?style=flat-square)]()
 
@@ -23,22 +24,23 @@
 
 ## 📌 Executive Summary & Problem Context
 
-In B2B commerce, small and medium enterprises (SMEs) face an acute structural asymmetry: **large enterprise buyers routinely enforce elongated Net 60, Net 90, or Net 120 payment terms**, while simultaneously delaying settlements by an additional 15–30 days.
+In B2B commerce, small and medium enterprises (SMEs) face a severe structural asymmetry: **large corporate buyers routinely enforce elongated Net 60, Net 90, or Net 120 terms, while delaying settlement by an additional 15–30 days**.
 
-This structural delay creates a **$3.1 Trillion global trapped working capital bottleneck**, forcing vendors to take high-interest merchant cash advances or compromise on operational liquidity.
+Small suppliers hesitate to push back for fear of alienating lucrative enterprise accounts or breaching procurement bureaucracy. Furthermore, untrained sales reps often offer damaging cash discounts (e.g., 2% for Net 30, which equals **37.2% APR**, far exceeding the company's cost of debt).
 
-**PayTerms AI** bridges this gap. It acts as an autonomous treasury analyst and negotiation copilot that:
-1. **Audits empirical payment history** to calculate true Days Sales Outstanding (DSO) and trapped liquidity.
-2. **Evaluates buyer credit risk** using multi-factor delinquency scoring.
-3. **Recommends mathematically optimal payment terms** (e.g. *30% Advance + Net 30* or *2/10 Net 30* dynamic discounting).
-4. **Formulates data-backed negotiation strategies** with objection counters and multi-channel outreach copy.
-5. **Generates structured digital term proposals** ready for procurement sign-off.
+**PayTerms AI** transforms this dynamic. Acting as an enterprise credit strategist and quantitative treasury copilot, PayTerms AI provides:
+1. **Contract & MSA OCR Vulnerability Scanner**: Audits purchase orders and vendor agreements for hidden risks (pay-when-paid clauses, unilateral delay rights, asymmetric liability, and statutory Section 43B(h) compliance).
+2. **Trade Credit & APR Restructuring Matrix**: Calculates the true annualized APR of cash discounts and enforces the **Cost-of-Capital Safeguard** to prevent margin erosion.
+3. **Dual Persona Negotiation Copilot**: Formulates customized commercial arguments tailored specifically for **Procurement Leads** (cost, supply security, SLA guarantees) vs. **Treasury/Finance** (DPO balance, tax deductibility under Section 43B(h)).
+4. **Interactive Counter-Objection Playbooks**: Verbatim responses to standard enterprise pushbacks (e.g., SAP ERP monthly batch cycles, global MSA policy).
+5. **Multi-Channel Delivery & WhatsApp Web Deep-Linking**: Instant execution via formal email or 1-click WhatsApp deep-link.
+6. **Razorpay Ecosystem Synergy**: Seamless fallback to **Razorpay Early Payouts Gateway** (~1.1%/month) when buyers refuse term adjustments.
 
 ---
 
 ## 🏛️ System Architecture
 
-PayTerms AI utilizes a full-stack, enterprise-grade architecture with a strict server-side security boundary for sensitive AI credentials and multi-model fallback resiliency:
+PayTerms AI utilizes a full-stack, enterprise-grade architecture with a strict server-side security boundary and multi-model fallback resiliency:
 
 ```
 +-----------------------------------------------------------------------------------+
@@ -47,10 +49,10 @@ PayTerms AI utilizes a full-stack, enterprise-grade architecture with a strict s
 |  +-----------------------------------------------------------------------------+  |
 |  |             React 19 (SPA) + Vite 6 + Tailwind CSS v4 + Motion              |  |
 |  |                                                                             |  |
-|  |  * Executive Treasury Dashboard       * Quantitative Risk Analyzer          |  |
-|  |  * Multi-Channel Copilot & Outreach   * Cash Flow Forecast & Simulator      |  |
-|  |  * Digital Proposal Builder           * Receivables & Aging Ledger          |  |
-|  |  * Dual Theme Engine (Warm Linen Light & Obsidian Dark Modes)               |  |
+|  |  * Executive Treasury Dashboard       * Contract & MSA OCR Analyzer         |  |
+|  |  * Trade Credit & APR Matrix          * Dual-Persona Negotiation Copilot    |  |
+|  |  * WhatsApp Deep-Link Dispatcher      * Razorpay Early Payouts Gateway      |  |
+|  |  * Cash Flow Forecast & Simulator     * Receivables Aging Ledger            |  |
 |  +-----------------------------------------------------------------------------+  |
 |                                         |                                         |
 |                                REST / JSON (Port 3000)                            |
@@ -61,65 +63,70 @@ PayTerms AI utilizes a full-stack, enterprise-grade architecture with a strict s
 |  +-----------------------------------------------------------------------------+  |
 |  |                   Node.js Express Engine (server.ts)                        |  |
 |  |                                                                             |  |
-|  |  * In-Memory Relational Engine (db.ts)                                      |  |
-|  |  * Invoicing, Aging & Settlement Controller (/api/invoices/*)               |  |
+|  |  * Contract OCR & Vulnerability Controller (/api/contracts/*)               |  |
+|  |  * Trade Credit & APR Engine (/api/trade-credit/*)                          |  |
+|  |  * Negotiation Strategy & WhatsApp Deep-Link Engine (/api/negotiation/*)    |  |
+|  |  * Receivables, Invoicing & Aging Controller (/api/invoices/*)              |  |
 |  |  * Buyer Risk & Directory Matrix (/api/buyers/*)                           |  |
-|  |  * Proposal Generation & State Machine (/api/proposals/*)                   |  |
-|  |  * Working Capital Runway Forecaster (/api/cashflow/*)                      |  |
-|  |  * Health Diagnostics & Telemetry Probe (/api/health)                       |  |
 |  +-----------------------------------------------------------------------------+  |
 |                                         |                                         |
 |                                         v                                         |
 |  +-----------------------------------------------------------------------------+  |
 |  |                   AI ORCHESTRATION PIPELINE (gemini.ts)                     |  |
 |  |                                                                             |  |
-|  |  1. Primary Model:    gemini-3.7-flash (Structured JSON Schema)             |  |
+|  |  1. Primary Model:    gemini-3.7-flash (Structured JSON Schema Enforcement) |  |
 |  |  2. Secondary Model:  gemini-flash-latest (Transient Error Cascade)          |  |
-|  |  3. Tertiary Model:   gemini-3.1-flash-lite (Latency & Capacity Shield)     |  |
-|  |  4. Deterministic:    Mathematical Financial Heuristics Engine (100% Uptime)|  |
+|  |  3. Tertiary Model:   gemini-3.1-flash-lite (Capacity Shield)               |  |
+|  |  4. Deterministic:    Quantitative Financial Mathematics Engine             |  |
 |  +-----------------------------------------------------------------------------+  |
 +-----------------------------------------------------------------------------------+
 ```
 
 ---
 
+## ⚡ Key Financial & Strategic Rules
+
+### 1. Cost-of-Capital Safeguard
+Before suggesting cash discounts (e.g. 2/10 Net 30), PayTerms AI computes the Annualized Percentage Rate (APR):
+$$\text{APR} = \left[ \frac{\text{Discount \%}}{100 - \text{Discount \%}} \right] \times \left[ \frac{365}{\text{Original Net Days} - \text{Discount Days}} \right]$$
+
+If the APR exceeds the supplier's cost of debt (default 13%), PayTerms AI triggers an immediate warning and switches to non-price leverage (milestone billing, batching discounts, SLA priority).
+
+### 2. Statutory Leverage: Section 43B(h) of the Income Tax Act & MSMED Act
+- Mandates payment to MSMEs within **45 days** (with written agreement) or **15 days** (without written agreement).
+- Failure to pay within statutory timelines renders the purchase expense **non-deductible from the buyer's taxable income** until actually paid.
+- PayTerms AI frames this as a **collaborative compliance win** for the enterprise CFO.
+
+### 3. Buyer Counterparty Motivation Mapping
+- **Procurement**: Motivated by cost reduction, supply reliability, and dedicated production lines.
+- **Treasury/Finance**: Motivated by Days Payable Outstanding (DPO), working capital yield, and tax deductibility.
+
+---
+
 ## ✨ Core Product Modules
 
-### 1. 🎯 AI Payment Term Risk Analyzer
-- Evaluates individual enterprise buyers against historical settlement delay, late payment percentages, and annual volume.
-- Generates buyer credit risk scores (0–100), recommended terms, confidence ratings, and expected working capital recovery days.
-- Outlines empirical negotiation leverage points tailored to the vendor's commercial relationship.
+### 1. 📄 Contract & MSA OCR Vulnerability Scanner
+- Ingests raw contract text, PO clauses, or Master Services Agreements (MSAs).
+- Detects one-sided risk clauses: *Pay-When-Paid*, *Dispute Lockouts*, *Uncapped Liquidated Damages*, and *Statutory Non-Compliance*.
+- Generates redlined counter-amendments and contract risk scores.
 
-### 2. ♟️ Negotiation Strategy & Copilot Playbook
-- Generates strategic negotiation roadmaps with clear opening stances, target positions, and BATNA (*Best Alternative to a Negotiated Agreement*).
-- Equips sales and finance leads with empirical objection-handling scripts to counter standard procurement defenses (e.g. *"Our ERP policy enforces Net 90"*).
-- Recommends value-accretive concession tradeoffs (such as priority SLA allocations in exchange for upfront milestone commitments).
+### 2. ⚖️ Trade Credit & APR Restructuring Matrix
+- Interactive parameter simulation modeling outstanding receivables against cost of debt.
+- Calculates effective discount APR, interest saved, and net arbitrage impact.
+- Generates a full Discount vs Net Days sensitivity matrix and computes the equilibrium discount rate.
 
-### 3. ✉️ Multi-Channel Outreach & Copy Generator
-- Drafts polished commercial communications across five dedicated communication modes:
-  - **Professional**: Executive-ready email with data-backed win-win framing.
-  - **Friendly**: Relationship-first tone highlighting mutual commercial growth.
-  - **Firm**: Audit-backed formal notification citing accounts receivable delays.
-  - **WhatsApp / SMS**: Concise instant messaging copy for swift commercial alignment.
-  - **Meeting Talking Points**: Structured bullet points for live CFO or procurement calls.
+### 3. ♟️ Dual-Persona Negotiation Copilot & WhatsApp Dispatcher
+- Real-time strategy builder toggleable between **Procurement Persona** and **Treasury Persona**.
+- Interactive Counter-Objection Playbook with verbatim scripts for ERP batch delays and global MSA clauses.
+- Dual-channel message generation supporting formatted executive email and **1-Click WhatsApp Web Deep-Links**.
 
-### 4. 📊 Cash Flow Runway & Working Capital Simulator
-- Projects cash inflows across **30-Day, 90-Day, and 1-Year horizons**.
-- Simulates liquidity gains from restructuring top-tier buyers and applying dynamic early payment discounts (`2/10 Net 30`).
-- Highlights trapped working capital tied up in elongated payment terms.
+### 4. 💳 Razorpay Early Payouts Gateway Synergy
+- Connects invoices directly to invoice discounting alternatives (~1.1%/month) when enterprise buyers refuse terms adjustments.
+- Demonstrates net profit margin preserved compared to flat cash discounts.
 
-### 5. 📜 Structured Digital Proposal Studio
-- Interactive terms architect supporting custom upfront advance percentages, milestone-based releases, prompt-payment discount rates, and late fee clauses.
-- Instant PDF/proposal readiness with status tracking (`draft` $\rightarrow$ `sent` $\rightarrow$ `accepted` $\rightarrow$ `declined`).
-
-### 6. 📑 Accounts Receivable & Aging Ledger
-- Complete invoice management tracking statuses: `Draft`, `Sent`, `Pending`, `Due Soon`, `Overdue`, and `Paid`.
-- Receivables aging bucket breakdown (0–30 days, 31–60 days, 61–90 days, 90+ days).
-- Batch CSV invoice ingestion modal supporting rapid reconciliation.
-
-### 7. 🌓 Dual-Engine Interface (Obsidian Dark & Linen Light)
-- User-controlled theme engine switchable between **Default Executive Light** (`#faf5ee` parchment with copper highlights) and **Executive Obsidian Dark** (`#141210` deep slate canvas).
-- Complete state synchronization with `localStorage` and browser document class hierarchy.
+### 5. 📊 Cash Flow Command & Working Capital Runway Forecaster
+- Dynamic runway modeling across 30-Day, 90-Day, and 1-Year horizons.
+- Batch CSV invoice ingestion and automated aging bucket categorization (0–30, 31–60, 61–90, 90+ days).
 
 ---
 
@@ -127,25 +134,24 @@ PayTerms AI utilizes a full-stack, enterprise-grade architecture with a strict s
 
 | Layer | Technologies | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite 6 | High-performance SPA with type safety and instant build cycles |
-| **Styling** | Tailwind CSS v4, Lucide Icons, Material Symbols | Modern typography, zero-CSS runtime overhead, responsive layout |
-| **Animations** | Motion (`motion/react`), Canvas Confetti | Smooth view transitions and commercial milestone celebrations |
+| **Frontend** | React 19, TypeScript, Vite 6 | High-performance SPA with complete type safety |
+| **Styling** | Tailwind CSS v4, Lucide Icons, Material Symbols | Zero-runtime CSS styling, responsive layout |
+| **Animations** | Motion (`motion/react`), Canvas Confetti | Smooth view transitions and milestone celebrations |
 | **Backend** | Node.js, Express 4, `tsx` | REST API service with Vite dev middleware routing |
-| **AI SDK** | `@google/genai` (Gemini 3.7 Flash) | Structured JSON schema generation, multi-model failover pipeline |
+| **AI SDK** | `@google/genai` (Gemini 3.7 Flash) | Structured JSON schema generation, multi-model failover |
 | **Bundling** | `esbuild`, `vite` | Production CommonJS server packaging (`dist/server.cjs`) |
 
 ---
 
 ## 💡 Relevance to FinTech & The Razorpay Ecosystem
 
-PayTerms AI aligns with core B2B financial infrastructure challenges tackled by platforms like **Razorpay**:
+PayTerms AI directly addresses core pillars of the **Razorpay B2B & SME Financial Stack**:
 
-1. **Razorpay Invoices Optimization**: Moves beyond standard billing by optimizing the **contractual terms before invoice issuance**, preventing cash flow delays at the source.
-2. **Razorpay Capital & Alternative Underwriting**: Provides granular buyer risk metrics, historical settlement deltas, and DSO trends that serve as high-fidelity alternative credit data.
-3. **Dynamic Early Settlement**: Implements mathematical `2/10 Net 30` formulas, converting enterprise prompt payments into a ~37.2% annualized return for buyers while accelerating SME runway.
-4. **Enterprise-SME Negotiation Parity**: Replaces manual spreadsheets and informal email follow-ups with an intelligent negotiation copilot.
+1. **Razorpay Invoices Optimization**: Pre-conditions payment terms *before* invoice issuance to prevent overdue balances.
+2. **Razorpay Early Payouts & Capital**: Acts as a smart routing gateway, recommending invoice financing when buyer discount demands exceed working capital borrowing costs.
+3. **Alternative Credit Underwriting**: Aggregates granular buyer payment delay data, dispute frequency, and contractual vulnerability indicators as high-fidelity risk signals.
 
-*(Read the full [Razorpay Use Case Analysis](docs/RAZORPAY_USE_CASE.md))*
+*(Read the complete [Razorpay Ecosystem Use Case Analysis](docs/RAZORPAY_USE_CASE.md))*
 
 ---
 
@@ -166,9 +172,8 @@ npm install
 ```bash
 cp .env.example .env
 ```
-Edit `.env` and configure your API credentials:
+Edit `.env` and optionally set your Gemini API key:
 ```env
-# Optional: Live Gemini API Key (If omitted, system utilizes deterministic financial engine)
 GEMINI_API_KEY="your_gemini_api_key_here"
 ```
 
@@ -201,50 +206,39 @@ Open **`http://localhost:3000`** in your browser.
 ├── server.ts                 # Express REST API server and Vite middleware router
 ├── server/
 │   ├── db.ts                 # In-memory relational database, seed data, and query utilities
-│   └── gemini.ts             # Google GenAI SDK integration with multi-model failover
+│   └── gemini.ts             # Google GenAI SDK integration with multi-model failover & math engine
 ├── src/
 │   ├── App.tsx               # Root application coordinator with view routing and theme state
 │   ├── api.ts                # Type-safe client-side REST API consumer
 │   ├── index.css             # Tailwind v4 configuration, typography, and dark mode overrides
 │   ├── main.tsx              # React 19 DOM bootstrap
-│   ├── types.ts              # Domain entity models (Buyer, Invoice, Proposal, Session, etc.)
+│   ├── types.ts              # Domain entity models (Buyer, Invoice, Proposal, ContractAnalysis, etc.)
 │   └── components/
 │       ├── AIInsightsView.tsx         # Proactive treasury insights and risk alerts
 │       ├── BuyersView.tsx             # Enterprise buyer directory with credit risk filters
 │       ├── CashFlowView.tsx           # Cash flow runway forecaster and discount simulator
+│       ├── ContractAnalyzerView.tsx   # Contract OCR & MSA vulnerability scanner
 │       ├── DashboardView.tsx          # Executive command center with receivables metrics
 │       ├── Header.tsx                 # Top navigation, search, notifications, and theme switch
 │       ├── ImportModal.tsx            # CSV batch invoice ingestion modal
 │       ├── InvoicesView.tsx           # Invoice table with aging statuses and settlement actions
 │       ├── LandingView.tsx            # Public-facing product walkthrough and overview
-│       ├── NegotiationCopilotView.tsx # Multi-channel strategy playbook and AI copy generator
+│       ├── NegotiationCopilotView.tsx # Multi-channel strategy playbook and WhatsApp deep-linker
 │       ├── PaymentAnalysisView.tsx    # Quantitative term optimizer and risk visualizer
 │       ├── ProposalBuilderView.tsx    # Digital payment terms proposal creator
 │       ├── ReportsView.tsx            # DSO, receivables aging, and cash conversion reports
 │       ├── SettingsView.tsx           # Organization preferences and theme customizer
-│       └── Sidebar.tsx                # Collapsible navigation drawer with live indicators
+│       ├── Sidebar.tsx                # Collapsible navigation drawer with live indicators
+│       └── TradeCreditMatrixView.tsx  # APR calculator and Cost-of-Capital Safeguard matrix
 └── docs/
     ├── ARCHITECTURE.md       # Detailed technical architecture specification
     ├── API_SPECIFICATION.md  # Comprehensive REST API endpoint reference
-    ├── FINANCIAL_MODELS.md   # Mathematical models for DSO, risk, and cash flow
+    ├── FINANCIAL_MODELS.md   # Mathematical models for DSO, APR, and statutory rules
     └── RAZORPAY_USE_CASE.md  # B2B payments & Razorpay integration context
 ```
-
----
-
-## 🧪 Engineering Highlights for Reviewers
-
-- **Zero-Latency Failover Architecture**: Seamlessly handles upstream model latency through an automated cascade (`gemini-3.7-flash` $\rightarrow$ `gemini-flash-latest` $\rightarrow$ `gemini-3.1-flash-lite` $\rightarrow$ Deterministic Financial Engine) ensuring 100% operational uptime.
-- **Strict Client/Server Separation**: Zero API keys are bundled into frontend assets, preserving PCI-DSS/fintech compliance standards.
-- **Type-Safe Domain Modeling**: End-to-end TypeScript interfaces spanning accounts receivable, DSO calculations, buyer risk indices, and proposal workflows.
-- **Production Bundling**: Optimized container deployment with `esbuild` bundling to eliminate CommonJS/ESM runtime import friction in enterprise node environments.
 
 ---
 
 ## 📄 License
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
-
-<div align="center">
-  <sub>Crafted for enterprise treasury optimization and high-impact B2B FinTech workflows.</sub>
-</div>

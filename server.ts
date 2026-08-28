@@ -1,15 +1,36 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { db, Buyer, Invoice, Proposal, AIInsightItem } from "./server/db";
+import {
+  db,
+  Buyer,
+  Invoice,
+  Proposal,
+  AIInsightItem,
+  User,
+  Organization,
+  validatePasswordRules,
+  hashPassword,
+  verifyPassword,
+} from "./server/db";
 import {
   analyzePaymentTerms,
   generateNegotiationStrategy,
   generateNegotiationMessage,
+  analyzeContractDocument,
+  calculateTradeCreditMatrix,
   AnalysisInput,
   NegotiationStrategyInput,
   MessageGenerationInput,
+  TradeCreditParams,
 } from "./server/gemini";
+
+// Helper to remove sensitive password_hash before returning to client
+const sanitizeUser = (user: User | null | undefined) => {
+  if (!user) return null;
+  const { password_hash, ...safeUser } = user;
+  return safeUser;
+};
 
 async function startServer() {
   const app = express();
@@ -17,6 +38,66 @@ async function startServer() {
 
   app.use(express.json({ limit: "20mb" }));
   app.use(express.urlencoded({ extended: true, limit: "20mb" }));
+
+  // ==========================================
+  // AUTHENTICATION & AUTHORIZATION MIDDLEWARE
+  // ==========================================
+  function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : (req.query.token as string);
+
+    if (!token) {
+      return res.status(401).json({
+        error: "Authentication required. Please sign in to PayTerms AI.",
+        code: "UNAUTHORIZED",
+      });
+    }
+
+    const authData = db.getSession(token);
+    if (!authData) {
+      return res.status(401).json({
+        error: "Invalid or expired session. Please sign in again.",
+        code: "SESSION_EXPIRED",
+      });
+    }
+
+    (req as any).user = authData.user;
+    (req as any).organization = authData.organization;
+    (req as any).orgId = authData.user.organization_id;
+    next();
+  }
+
+  function requireOrganization(req: express.Request, res: express.Response, next: express.NextFunction) {
+    const orgId = (req as any).orgId;
+    if (!orgId || !db.organizations.has(orgId)) {
+      return res.status(403).json({
+        error: "Access denied: Invalid or inaccessible organization scope.",
+        code: "FORBIDDEN",
+      });
+    }
+    next();
+  }
+
+  function requireRole(allowedRoles: Array<"Owner" | "Admin" | "Member">) {
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const userRole = (req as any).user?.role;
+      if (!userRole || !allowedRoles.includes(userRole)) {
+        return res.status(403).json({
+          error: "Access denied: Insufficient permissions for this action.",
+          code: "INSUFFICIENT_PERMISSIONS",
+        });
+      }
+      next();
+    };
+  }
+
+  function getAuthContext(req: express.Request): { user: User; organization: Organization; orgId: string } {
+    return {
+      user: (req as any).user,
+      organization: (req as any).organization,
+      orgId: (req as any).orgId,
+    };
+  }
 
   // Request logger middleware
   app.use((req, res, next) => {
@@ -27,93 +108,322 @@ async function startServer() {
   });
 
   // ==========================================
-  // AUTH & USER ENDPOINTS
+  // AUTH & USER ENDPOINTS (AUTHORITATIVE CLERK & PAYTERMS SUITE)
   // ==========================================
-  app.post("/api/auth/login", (req, res) => {
-    const { email, password } = req.body;
-    const user = Array.from(db.users.values()).find(
-      (u) => u.email.toLowerCase() === (email || "").toLowerCase()
-    );
 
-    if (!user) {
-      // Return demo user for instant login experience if standard credentials
-      const defaultUser = db.users.get("user_alex_cfo");
+  // Expose public auth configuration (e.g. Clerk publishable key)
+  app.get("/api/auth/config", (req, res) => {
+    const key = process.env.VITE_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || "";
+    res.json({
+      clerkPublishableKey: key,
+      isClerkConfigured: Boolean(key && key.startsWith("pk_")),
+    });
+  });
+
+  // Synchronize authenticated Clerk session with tenant workspace
+  app.post("/api/auth/clerk-sync", (req, res) => {
+    try {
+      const { clerkUserId, email, name, avatarUrl, orgId, orgName, role } = req.body;
+
+      if (!clerkUserId || !email) {
+        return res.status(400).json({ error: "Missing required Clerk user credentials (clerkUserId, email)." });
+      }
+
+      const { user, organization, session } = db.syncClerkUser({
+        clerkUserId,
+        email,
+        name,
+        avatarUrl,
+        orgId,
+        orgName,
+        role: (role as any) || "Owner",
+      });
+
+      // Audit Log
+      db.auditLogs.unshift({
+        id: `audit_${Date.now()}`,
+        organization_id: organization.id,
+        user_id: user.id,
+        user_name: user.name,
+        action: "CLERK_USER_SYNC",
+        entity_type: "ClerkAuth",
+        entity_id: clerkUserId,
+        details: `Clerk user ${user.name} (${user.email}) synchronized with isolated workspace ${organization.name}.`,
+        created_at: new Date().toISOString(),
+      });
+
+      const permissions = {
+        canApproveProposals: true,
+        canEditSettings: true,
+        canExportReports: true,
+        canInitiateNegotiations: true,
+        canViewExecutiveMetrics: true,
+      };
+
       return res.json({
-        token: "demo_jwt_token_alex_cfo",
-        user: defaultUser,
-        organization: db.organizations.get(defaultUser!.organization_id),
+        token: session.token,
+        session,
+        user: sanitizeUser(user),
+        organization,
+        permissions,
+        message: `Welcome, ${user.name}! Authenticated via Clerk.`,
+      });
+    } catch (err: any) {
+      console.error("Clerk sync error:", err);
+      return res.status(500).json({ error: "Failed to synchronize Clerk user session." });
+    }
+  });
+
+  // Direct PayTerms Authentication (for non-Clerk or custom credentials)
+  app.post("/api/auth/login", (req, res) => {
+    try {
+      const { email, password } = req.body;
+
+      if (!email || !password) {
+        return res.status(400).json({ error: "Email and password are required." });
+      }
+
+      const user = db.findUserByEmail(email);
+      if (!user) {
+        return res.status(401).json({ error: "Invalid email or password." });
+      }
+
+      if (!verifyPassword(password, user.password_hash)) {
+        return res.status(401).json({ error: "Invalid email or password." });
+      }
+
+      const session = db.createSession(user.id, true);
+      const org = db.organizations.get(user.organization_id) || db.organizations.get("org_lumina_01");
+
+      const permissions = {
+        canApproveProposals: user.role === "Owner" || user.role === "Admin",
+        canEditSettings: user.role === "Owner" || user.role === "Admin",
+        canExportReports: true,
+        canInitiateNegotiations: true,
+        canViewExecutiveMetrics: user.role === "Owner" || user.role === "Admin",
+      };
+
+      // Record audit log
+      db.auditLogs.unshift({
+        id: `audit_${Date.now()}`,
+        organization_id: user.organization_id,
+        user_id: user.id,
+        user_name: user.name,
+        action: "USER_LOGIN",
+        entity_type: "AuthSession",
+        entity_id: session.id,
+        details: `User ${user.name} (${user.email}) logged in successfully.`,
+        created_at: new Date().toISOString(),
+      });
+
+      return res.json({
+        token: session.token,
+        session,
+        user: sanitizeUser(user),
+        organization: org,
+        permissions,
+        message: `Welcome back, ${user.name}!`,
+      });
+    } catch (err: any) {
+      console.error("Login error:", err);
+      return res.status(500).json({ error: "Internal server error during authentication" });
+    }
+  });
+
+  // User Registration with strict password verification & zero pre-seeded workspace
+  app.post("/api/auth/register", (req, res) => {
+    try {
+      const {
+        name,
+        email,
+        password,
+        companyName,
+        industry,
+        companySize,
+        monthlyRevenue,
+        standardPaymentTerms,
+        cashflowTargetDays,
+        role,
+        title,
+      } = req.body;
+
+      if (!name || !name.trim()) {
+        return res.status(400).json({ error: "Full Name is required to register." });
+      }
+
+      if (!email || !email.trim()) {
+        return res.status(400).json({ error: "Work Email is required to register." });
+      }
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email.trim())) {
+        return res.status(400).json({ error: "Please enter a valid work email address." });
+      }
+
+      // Strict Password Policy Validation (8+ chars, upper, lower, number, special char)
+      const pwdValidation = validatePasswordRules(password);
+      if (!pwdValidation.valid) {
+        return res.status(400).json({
+          error: pwdValidation.errors.join(" "),
+          errors: pwdValidation.errors,
+        });
+      }
+
+      // Check if user already exists
+      const existing = db.findUserByEmail(email);
+      if (existing) {
+        return res.status(409).json({
+          error: "An account with this email address already exists. Please sign in instead.",
+        });
+      }
+
+      const orgId = `org_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const newOrg: Organization = {
+        id: orgId,
+        name: (companyName || "").trim() || `${name.trim().split(" ")[0]}'s Workspace`,
+        industry: industry || "B2B Services & Trade",
+        company_size: companySize || "1-50 employees",
+        currency: "USD",
+        country: "United States",
+        standard_payment_terms: standardPaymentTerms || "Net 30",
+        average_invoice_size: 0,
+        monthly_revenue: Number(monthlyRevenue) || 0,
+        cashflow_target_days: Number(cashflowTargetDays) || 30,
+        created_at: new Date().toISOString(),
+      };
+      db.organizations.set(orgId, newOrg);
+
+      const userId = `user_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const newUser: User = {
+        id: userId,
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        password_hash: hashPassword(password),
+        organization_id: orgId,
+        role: (role || "Owner") as any,
+        title: title || "Managing Director & Founder",
+        avatar_url: `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80`,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      db.users.set(userId, newUser);
+
+      const session = db.createSession(newUser.id, true);
+
+      // Audit Log
+      db.auditLogs.unshift({
+        id: `audit_${Date.now()}`,
+        organization_id: orgId,
+        user_id: newUser.id,
+        user_name: newUser.name,
+        action: "USER_REGISTER",
+        entity_type: "User",
+        entity_id: newUser.id,
+        details: `New account registered for ${newUser.name} (${newUser.email}). Created dedicated workspace ${newOrg.name}.`,
+        created_at: new Date().toISOString(),
+      });
+
+      return res.json({
+        token: session.token,
+        session,
+        user: sanitizeUser(newUser),
+        organization: newOrg,
+        message: "Account and enterprise workspace created successfully!",
+      });
+    } catch (err: any) {
+      console.error("Register error:", err);
+      return res.status(500).json({ error: "Failed to create account" });
+    }
+  });
+
+  // Current logged in user & organization
+  app.get("/api/auth/me", (req, res) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : (req.query.token as string);
+
+    if (token) {
+      const authData = db.getSession(token);
+      if (authData) {
+        return res.json({
+          user: sanitizeUser(authData.user),
+          organization: authData.organization,
+          session: authData.session,
+        });
+      }
+    }
+
+    return res.status(401).json({ user: null, organization: null, error: "Unauthenticated" });
+  });
+
+  // Logout endpoint
+  app.post("/api/auth/logout", (req, res) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : req.body.token;
+
+    if (token) {
+      db.invalidateSession(token);
+    }
+
+    return res.json({ success: true, message: "Signed out successfully" });
+  });
+
+  // Forgot password request
+  app.post("/api/auth/forgot-password", (req, res) => {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: "Email address is required" });
+
+    const user = db.findUserByEmail(email);
+    const token = db.createResetToken(email);
+
+    return res.json({
+      success: true,
+      message: `Password reset instructions dispatched for ${email}`,
+      resetToken: token,
+      resetLink: `https://payterms.ai/reset-password?token=${token}`,
+      simulatedUserFound: !!user,
+    });
+  });
+
+  // Reset password verification
+  app.post("/api/auth/reset-password", (req, res) => {
+    const { token, newPassword } = req.body;
+    if (!token || !newPassword) {
+      return res.status(400).json({ error: "Token and new password are required" });
+    }
+
+    const pwdValidation = validatePasswordRules(newPassword);
+    if (!pwdValidation.valid) {
+      return res.status(400).json({
+        error: pwdValidation.errors.join(" "),
+        errors: pwdValidation.errors,
       });
     }
 
-    const org = db.organizations.get(user.organization_id);
-    return res.json({
-      token: `jwt_token_${user.id}`,
-      user,
-      organization: org,
-    });
-  });
+    const success = db.verifyAndResetPassword(token, newPassword);
+    if (!success) {
+      return res.status(400).json({ error: "Invalid or expired password reset token" });
+    }
 
-  app.post("/api/auth/register", (req, res) => {
-    const { name, email, companyName, industry, role } = req.body;
-
-    const orgId = `org_${Date.now()}`;
-    const newOrg = {
-      id: orgId,
-      name: companyName || "New Enterprise Supplies",
-      industry: industry || "Manufacturing & B2B Services",
-      company_size: "10-50 employees",
-      currency: "USD",
-      country: "United States",
-      standard_payment_terms: "Net 30",
-      average_invoice_size: 25000,
-      monthly_revenue: 450000,
-      cashflow_target_days: 30,
-      created_at: new Date().toISOString(),
-    };
-    db.organizations.set(orgId, newOrg);
-
-    const userId = `user_${Date.now()}`;
-    const newUser = {
-      id: userId,
-      name: name || "Enterprise Lead",
-      email: email || "user@enterprise.io",
-      password_hash: "hashed_pwd",
-      organization_id: orgId,
-      role: (role || "Owner") as any,
-      title: "VP Finance & Operations",
-      avatar_url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    db.users.set(userId, newUser);
-
-    return res.json({
-      token: `jwt_token_${newUser.id}`,
-      user: newUser,
-      organization: newOrg,
-    });
-  });
-
-  app.get("/api/auth/me", (req, res) => {
-    const defaultUser = db.users.get("user_alex_cfo");
-    const org = defaultUser ? db.organizations.get(defaultUser.organization_id) : null;
-    res.json({ user: defaultUser, organization: org });
+    return res.json({ success: true, message: "Password updated successfully. You may now sign in." });
   });
 
   // ==========================================
   // ORGANIZATION ENDPOINTS
   // ==========================================
-  app.get("/api/organization", (req, res) => {
-    const org = db.organizations.get("org_lumina_01");
-    const team = Array.from(db.users.values()).filter((u) => u.organization_id === "org_lumina_01");
-    res.json({ organization: org, team });
+  app.get("/api/organization", requireAuth, requireOrganization, (req, res) => {
+    const { organization, orgId } = getAuthContext(req);
+    const team = Array.from(db.users.values())
+      .filter((u) => u.organization_id === orgId)
+      .map(sanitizeUser);
+    res.json({ organization, team });
   });
 
-  app.put("/api/organization", (req, res) => {
-    const org = db.organizations.get("org_lumina_01");
+  app.put("/api/organization", requireAuth, requireOrganization, requireRole(["Owner", "Admin"]), (req, res) => {
+    const { orgId } = getAuthContext(req);
+    const org = db.organizations.get(orgId);
     if (!org) return res.status(404).json({ error: "Organization not found" });
 
-    const updated = { ...org, ...req.body };
+    const updated = { ...org, ...req.body, id: orgId };
     db.organizations.set(org.id, updated);
     res.json({ organization: updated, success: true });
   });
@@ -121,17 +431,19 @@ async function startServer() {
   // ==========================================
   // DASHBOARD & METRICS
   // ==========================================
-  app.get("/api/dashboard/metrics", (req, res) => {
-    const metrics = db.getDashboardMetrics("org_lumina_01");
+  app.get("/api/dashboard/metrics", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
+    const metrics = db.getDashboardMetrics(orgId);
     res.json(metrics);
   });
 
   // ==========================================
   // BUYERS ENDPOINTS
   // ==========================================
-  app.get("/api/buyers", (req, res) => {
+  app.get("/api/buyers", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const { search, risk, sort } = req.query;
-    let list = Array.from(db.buyers.values()).filter((b) => b.organization_id === "org_lumina_01");
+    let list = Array.from(db.buyers.values()).filter((b) => b.organization_id === orgId);
 
     if (search) {
       const q = String(search).toLowerCase();
@@ -158,19 +470,23 @@ async function startServer() {
     res.json({ buyers: list });
   });
 
-  app.get("/api/buyers/:id", (req, res) => {
+  app.get("/api/buyers/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const buyer = db.buyers.get(req.params.id);
-    if (!buyer) return res.status(404).json({ error: "Buyer not found" });
+    if (!buyer || buyer.organization_id !== orgId) {
+      return res.status(404).json({ error: "Buyer not found in current organization scope" });
+    }
 
-    const invoices = Array.from(db.invoices.values()).filter((i) => i.buyer_id === buyer.id);
+    const invoices = Array.from(db.invoices.values()).filter((i) => i.buyer_id === buyer.id && i.organization_id === orgId);
     const payments = Array.from(db.paymentRecords.values()).filter((p) => p.buyer_id === buyer.id);
-    const session = Array.from(db.negotiationSessions.values()).find((s) => s.buyer_id === buyer.id);
-    const proposals = Array.from(db.proposals.values()).filter((p) => p.buyer_id === buyer.id);
+    const session = Array.from(db.negotiationSessions.values()).find((s) => s.buyer_id === buyer.id && s.organization_id === orgId);
+    const proposals = Array.from(db.proposals.values()).filter((p) => p.buyer_id === buyer.id && p.organization_id === orgId);
 
     res.json({ buyer, invoices, payments, negotiationSession: session, proposals });
   });
 
-  app.post("/api/buyers", (req, res) => {
+  app.post("/api/buyers", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const {
       name,
       company_name,
@@ -182,6 +498,11 @@ async function startServer() {
       contact_email,
       notes,
     } = req.body;
+
+    const buyerName = (name || company_name || "").trim();
+    if (!buyerName) {
+      return res.status(400).json({ error: "Buyer or company name is required" });
+    }
 
     const avgDays = Number(average_payment_days) || 30;
     let risk_level: "low" | "medium" | "high" = "low";
@@ -196,12 +517,12 @@ async function startServer() {
     }
 
     const newBuyer: Buyer = {
-      id: `buyer_${Date.now()}`,
-      organization_id: "org_lumina_01",
-      name: name || company_name,
-      company_name: company_name || name,
+      id: `buyer_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organization_id: orgId,
+      name: buyerName,
+      company_name: (company_name || buyerName).trim(),
       industry: industry || "General Commercial",
-      annual_transaction_value: Number(annual_transaction_value) || 200000,
+      annual_transaction_value: Number(annual_transaction_value) || 0,
       current_payment_terms: current_payment_terms || "Net 30",
       average_payment_days: avgDays,
       late_payment_rate: avgDays > 45 ? 20 : 8,
@@ -220,17 +541,22 @@ async function startServer() {
     res.status(201).json({ buyer: newBuyer, success: true });
   });
 
-  app.put("/api/buyers/:id", (req, res) => {
+  app.put("/api/buyers/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const buyer = db.buyers.get(req.params.id);
-    if (!buyer) return res.status(404).json({ error: "Buyer not found" });
+    if (!buyer || buyer.organization_id !== orgId) {
+      return res.status(404).json({ error: "Buyer not found in current organization scope" });
+    }
 
-    const updated = { ...buyer, ...req.body, updated_at: new Date().toISOString() };
+    const updated = { ...buyer, ...req.body, organization_id: orgId, updated_at: new Date().toISOString() };
     db.buyers.set(buyer.id, updated);
     res.json({ buyer: updated, success: true });
   });
 
-  app.delete("/api/buyers/:id", (req, res) => {
-    if (db.buyers.has(req.params.id)) {
+  app.delete("/api/buyers/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
+    const buyer = db.buyers.get(req.params.id);
+    if (buyer && buyer.organization_id === orgId) {
       db.buyers.delete(req.params.id);
       return res.json({ success: true });
     }
@@ -240,10 +566,11 @@ async function startServer() {
   // ==========================================
   // INVOICES ENDPOINTS
   // ==========================================
-  app.get("/api/invoices", (req, res) => {
+  app.get("/api/invoices", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const { status, buyer_id, search } = req.query;
     let list = Array.from(db.invoices.values()).filter(
-      (i) => i.organization_id === "org_lumina_01"
+      (i) => i.organization_id === orgId
     );
 
     if (buyer_id) {
@@ -268,18 +595,19 @@ async function startServer() {
     res.json({ invoices: list });
   });
 
-  app.post("/api/invoices", (req, res) => {
+  app.post("/api/invoices", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const { buyer_id, invoice_number, amount, issue_date, due_date, payment_terms, notes } =
       req.body;
 
-    const buyer = db.buyers.get(buyer_id);
+    const buyer = buyer_id ? db.buyers.get(buyer_id) : null;
     const newInvoice: Invoice = {
-      id: `inv_${Date.now()}`,
-      organization_id: "org_lumina_01",
-      buyer_id: buyer_id || "buyer_acme_corp",
-      buyer_name: buyer ? buyer.name : "Enterprise Client",
+      id: `inv_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organization_id: orgId,
+      buyer_id: buyer_id || (buyer ? buyer.id : ""),
+      buyer_name: buyer ? buyer.name : (req.body.buyer_name || "Client Account"),
       invoice_number: invoice_number || `INV-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-      amount: Number(amount) || 10000,
+      amount: Number(amount) || 0,
       currency: "USD",
       issue_date: issue_date || new Date().toISOString().split("T")[0],
       due_date: due_date || new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
@@ -295,9 +623,12 @@ async function startServer() {
     res.status(201).json({ invoice: newInvoice, success: true });
   });
 
-  app.put("/api/invoices/:id/mark-paid", (req, res) => {
+  app.put("/api/invoices/:id/mark-paid", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const invoice = db.invoices.get(req.params.id);
-    if (!invoice) return res.status(404).json({ error: "Invoice not found" });
+    if (!invoice || invoice.organization_id !== orgId) {
+      return res.status(404).json({ error: "Invoice not found in current organization scope" });
+    }
 
     const updated: Invoice = {
       ...invoice,
@@ -326,7 +657,8 @@ async function startServer() {
   });
 
   // Batch CSV Import for Invoices
-  app.post("/api/invoices/import-csv", (req, res) => {
+  app.post("/api/invoices/import-csv", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const { rows } = req.body;
     if (!Array.isArray(rows) || rows.length === 0) {
       return res.status(400).json({ error: "No rows provided for import" });
@@ -335,19 +667,16 @@ async function startServer() {
     const imported: Invoice[] = [];
     rows.forEach((r, idx) => {
       let buyer = Array.from(db.buyers.values()).find(
-        (b) => b.name.toLowerCase() === (r.buyer_name || "").toLowerCase()
+        (b) => b.organization_id === orgId && b.name.toLowerCase() === (r.buyer_name || "").toLowerCase()
       );
-      if (!buyer) {
-        buyer = db.buyers.get("buyer_acme_corp");
-      }
 
       const inv: Invoice = {
         id: `inv_imp_${Date.now()}_${idx}`,
-        organization_id: "org_lumina_01",
-        buyer_id: buyer ? buyer.id : "buyer_acme_corp",
+        organization_id: orgId,
+        buyer_id: buyer ? buyer.id : (r.buyer_id || ""),
         buyer_name: r.buyer_name || (buyer ? buyer.name : "Imported Client"),
         invoice_number: r.invoice_number || `INV-IMP-${100 + idx}`,
-        amount: Number(r.amount) || 15000,
+        amount: Number(r.amount) || 0,
         currency: r.currency || "USD",
         issue_date: r.issue_date || new Date().toISOString().split("T")[0],
         due_date: r.due_date || new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
@@ -366,20 +695,40 @@ async function startServer() {
   });
 
   // ==========================================
-  // PAYMENT TERM ANALYSIS (GEMINI AI + STITCH DESIGN)
+  // PAYMENT TERM ANALYSIS (GEMINI AI + STITCH DESIGN + CACHING)
   // ==========================================
-  app.post("/api/analysis/run", async (req, res) => {
+  const analysisCache = new Map<string, { timestamp: number; data: any }>();
+
+  app.post("/api/analysis/run", requireAuth, requireOrganization, async (req, res) => {
     try {
-      const { buyerId } = req.body;
-      const buyer = db.buyers.get(buyerId || "buyer_acme_corp");
+      const { orgId } = getAuthContext(req);
+      const { buyerId, forceRefresh } = req.body;
+      let buyer = buyerId ? db.buyers.get(buyerId) : null;
+      if (!buyer || buyer.organization_id !== orgId) {
+        buyer = Array.from(db.buyers.values()).find(b => b.organization_id === orgId) || null;
+      }
       if (!buyer) {
-        return res.status(404).json({ error: "Buyer not found" });
+        return res.status(404).json({ error: "No buyers registered to analyze. Please add a buyer first." });
       }
 
-      const buyerInvoices = Array.from(db.invoices.values()).filter((i) => i.buyer_id === buyer.id);
+      const buyerInvoices = Array.from(db.invoices.values()).filter((i) => i.buyer_id === buyer.id && i.organization_id === orgId);
       const outstanding = buyerInvoices
         .filter((i) => i.status !== "Paid" && i.status !== "Draft")
-        .reduce((sum, i) => sum + i.amount, 0);
+        .reduce((sum, i) => sum + (i.amount || 0), 0);
+
+      // Deterministic Financial Pre-calculations
+      const totalInvoices = buyerInvoices.length;
+      const overdueInvoices = buyerInvoices.filter((i) => (i.overdue_days || 0) > 0);
+      const overdueAmount = overdueInvoices.reduce((sum, i) => sum + (i.amount || 0), 0);
+      const overduePercentage = totalInvoices > 0 ? Math.round((overdueInvoices.length / totalInvoices) * 100) : buyer.late_payment_rate;
+
+      // Unique Cache Key based on Buyer Data Version
+      const cacheKey = `analysis_${buyer.id}_${buyer.updated_at}_${totalInvoices}_${outstanding}_${overdueAmount}`;
+      const cached = analysisCache.get(cacheKey);
+
+      if (!forceRefresh && cached && Date.now() - cached.timestamp < 1000 * 60 * 30) {
+        return res.json({ analysis: cached.data, buyer, outstandingAmount: outstanding, fromCache: true });
+      }
 
       const input: AnalysisInput = {
         buyerName: buyer.name,
@@ -387,14 +736,16 @@ async function startServer() {
         annualValue: buyer.annual_transaction_value,
         currentTerms: buyer.current_payment_terms,
         averagePaymentDays: buyer.average_payment_days,
-        latePaymentRate: buyer.late_payment_rate,
-        outstandingAmount: outstanding || 160500,
+        latePaymentRate: overduePercentage,
+        outstandingAmount: outstanding || 0,
         relationshipMonths: buyer.relationship_months,
-        recentInvoicesSummary: `${buyerInvoices.length} invoices logged, with recent payment variance averaging ${buyer.average_payment_days} days.`,
+        recentInvoicesSummary: `${totalInvoices} total invoices (${overdueInvoices.length} overdue totaling $${overdueAmount.toLocaleString()}), historical settlement cycle ${buyer.average_payment_days} days.`,
       };
 
       const result = await analyzePaymentTerms(input);
-      res.json({ analysis: result, buyer, outstandingAmount: outstanding });
+      analysisCache.set(cacheKey, { timestamp: Date.now(), data: result });
+
+      res.json({ analysis: result, buyer, outstandingAmount: outstanding, fromCache: false });
     } catch (err: any) {
       console.error("Payment Analysis API Error:", err);
       res.status(500).json({ error: err.message || "Failed to analyze payment terms" });
@@ -404,35 +755,52 @@ async function startServer() {
   // ==========================================
   // NEGOTIATION COPILOT (GEMINI AI + STITCH DESIGN)
   // ==========================================
-  app.get("/api/negotiation/session/:buyerId", (req, res) => {
-    const { buyerId } = req.params;
-    const buyer = db.buyers.get(buyerId);
-    if (!buyer) return res.status(404).json({ error: "Buyer not found" });
+  const handleNegotiationSession = (req: express.Request, res: express.Response) => {
+    const { orgId } = getAuthContext(req);
+    const requestedId = req.params.buyerId || req.query.buyerId as string || "";
+    let buyer = requestedId ? db.buyers.get(requestedId) : null;
+    
+    if (!buyer && requestedId) {
+      buyer = Array.from(db.buyers.values()).find(
+        (b) =>
+          b.organization_id === orgId &&
+          (b.id.toLowerCase() === requestedId.toLowerCase() ||
+           b.id.replace("buyer_", "").toLowerCase() === requestedId.toLowerCase() ||
+           b.name.toLowerCase().includes(requestedId.toLowerCase()))
+      ) || null;
+    }
 
-    let session = Array.from(db.negotiationSessions.values()).find((s) => s.buyer_id === buyer.id);
+    if (!buyer) {
+      buyer = Array.from(db.buyers.values()).find(b => b.organization_id === orgId) || null;
+    }
+
+    if (!buyer) {
+      return res.status(404).json({ error: "No buyers found in this workspace to initiate negotiation." });
+    }
+
+    let session = Array.from(db.negotiationSessions.values()).find((s) => s.buyer_id === buyer!.id && s.organization_id === orgId);
     const invoices = Array.from(db.invoices.values())
-      .filter((i) => i.buyer_id === buyer.id)
+      .filter((i) => i.buyer_id === buyer!.id && i.organization_id === orgId)
       .slice(0, 5);
 
     if (!session) {
-      // Create initial session matching the Stitch visual mockup
       session = {
         id: `neg_${buyer.id}_${Date.now()}`,
-        organization_id: "org_lumina_01",
+        organization_id: orgId,
         buyer_id: buyer.id,
         buyer_name: buyer.name,
         current_terms: buyer.current_payment_terms,
         target_terms: "Net 15",
         status: "active",
         health_score: buyer.health_score || 82,
-        key_leverage: `${buyer.name}'s late payment rate on ${buyer.current_payment_terms} invoices is ${buyer.late_payment_rate}%. Use this to justify moving to Net 15 with a 2% early payment discount, offsetting their cash flow impact.`,
-        timing_advantage: `We are approaching their fiscal quarter-end. Enterprise procurement typically clears accounts payable before closing books. Push for immediate settlement terms.`,
-        relationship_value: `Volume with ${buyer.name} has grown steadily over ${buyer.relationship_months} months. Remind procurement of 99.4% on-time fulfillment to negotiate favorable terms over rigid default vendor policies.`,
-        subject: `Updating our payment terms for 2025`,
-        to_email: buyer.contact_email || "procurement@acmecorp.com",
+        key_leverage: `${buyer.name}'s average settlement cycle on ${buyer.current_payment_terms} invoices is ${buyer.average_payment_days} days with ${buyer.late_payment_rate}% late settlement rate. Offering an early discount aligns cash flow incentives.`,
+        timing_advantage: `We are approaching fiscal review cycles. Early settlement enables procurement teams to capture prompt payment discount savings.`,
+        relationship_value: `Trading history spans ${buyer.relationship_months} months with strong fulfillment track record. Propose standardizing terms to Net 15 with a 2% early settlement discount.`,
+        subject: `Payment Terms Optimization Proposal — ${buyer.name}`,
+        to_email: buyer.contact_email || "procurement@buyer.com",
         contact_name: buyer.contact_name || "Procurement Lead",
         tone: "professional",
-        draft_body: `Hi ${buyer.contact_name || "Sarah"},\n\nI hope this email finds you well as we approach the end of the quarter.\n\nAs we prepare for our 2025 contract renewal, I wanted to discuss a slight adjustment to our payment structure. Given our 40% increase in volume this past year and our commitment to maintaining priority service levels for ${buyer.name}, we are proposing an update to our terms.\n\nWe would like to shift from ${buyer.current_payment_terms} to Net 15. To help offset any cash flow adjustments on your end, we are happy to offer a 2% early payment discount for invoices settled within 10 days.\n\nReviewing our recent history, this structure aligns well with your typical payment cadences and provides an opportunity for cost savings on your end.\n\nLet me know if you have time for a brief call next Tuesday to finalize these details.\n\nBest regards,\nAlex Sterling\nCFO & VP Finance`,
+        draft_body: `Dear ${buyer.contact_name || "Procurement Team"},\n\nAs we review our trading partnership and prepare for upcoming orders, we are proposing an updated payment terms structure to streamline settlement.\n\nWe propose updating terms from ${buyer.current_payment_terms} to Net 15, paired with a 2% prompt settlement discount for invoices paid within 10 days (2/10 Net 15).\n\nPlease let us know if you would like to review this proposal.\n\nBest regards,\nFinance & Treasury Team`,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -440,13 +808,98 @@ async function startServer() {
     }
 
     res.json({ session, buyer, recentInvoices: invoices });
+  };
+
+  app.get("/api/negotiation/session", requireAuth, requireOrganization, handleNegotiationSession);
+  app.get("/api/negotiation/session/:buyerId", requireAuth, requireOrganization, handleNegotiationSession);
+
+  // ==========================================
+  // CONTRACT & TRADE CREDIT DOCUMENT OCR / ANALYZER (JSON SCHEMA SPEC)
+  // ==========================================
+  app.post("/api/contracts/analyze", requireAuth, requireOrganization, async (req, res) => {
+    try {
+      const { text, sampleType } = req.body;
+      let documentContent = text;
+
+      if (!documentContent) {
+        if (sampleType === "msa_extended") {
+          documentContent = `MASTER SERVICES AGREEMENT (MSA)
+BETWEEN: Apex Global Manufacturing & Supply ("Supplier")
+AND: Apex Global Enterprise Corp ("Buyer")
+Purchase Order No: PO-2025-8842 | Contract Value: $85,000 USD
+1. Delivery & Inspection: Buyer shall have 45 business days upon physical delivery to conduct internal QA inspection prior to logging supplier invoice in SAP ERP.
+2. Payment Terms: Stated terms are Net 90 Days following complete acceptance and three-tier finance sign-off.
+3. Pay-When-Paid Clause: Supplier agrees that Buyer disbursement is contingent upon Buyer receiving client reimbursement.
+4. Liquidated Damages: Supplier shall incur a 1.5% penalty per week of shipment delay. No late payment interest shall accrue against Buyer.
+5. MSME & Regulatory: Supplier waives any statutory MSME 45-day payment requirements under applicable laws.`;
+        } else if (sampleType === "section43b_india") {
+          documentContent = `SUPPLY PURCHASE CONTRACT (INDIA OPERATIONS)
+Buyer: Tata Motors Vendor Enterprise Division | Supplier: Apex Industrial Solutions (Registered Micro/Small Enterprise - UDYAM-MH-01-0048291)
+PO Number: PO-IND-2025-9921 | Amount: INR 4,500,000 (Approx $54,000 USD)
+Invoice Date: 2025-01-15 | Stated Payment Terms: Net 90 Days from receipt
+Statutory Notice: Supplier is registered under MSMED Act 2006. Applicable section 43B(h) of the Income Tax Act requires payment within 45 days pursuant to written agreement to prevent disallowance of tax deduction on assessment.`;
+        } else {
+          documentContent = `STANDARD PURCHASE ORDER PO-2025-7719
+Client: Global Retail Corp | Vendor: Apex Global Manufacturing
+Total Amount: $62,500 USD | Stated Payment Terms: Net 60 Days
+Special Conditions: 2% cash discount requested for Net 30 payment. Standard vendor late interest not applicable.`;
+        }
+      }
+
+      const analysis = await analyzeContractDocument(documentContent);
+      res.json({ analysis, success: true });
+    } catch (err: any) {
+      console.error("Contract Analysis error:", err);
+      res.status(500).json({ error: err.message || "Failed to analyze contract" });
+    }
   });
 
-  app.post("/api/negotiation/strategy", async (req, res) => {
+  // ==========================================
+  // QUANTITATIVE TRADE CREDIT & APR MATRIX ENGINE
+  // ==========================================
+  app.post("/api/trade-credit/matrix", requireAuth, requireOrganization, (req, res) => {
     try {
-      const { buyerId, recommendedTerms, objective, constraints } = req.body;
-      const buyer = db.buyers.get(buyerId || "buyer_acme_corp");
-      if (!buyer) return res.status(404).json({ error: "Buyer not found" });
+      const {
+        outstandingAmount,
+        currentDays,
+        targetDays,
+        borrowingRate,
+        discountRate,
+        discountDays,
+      } = req.body;
+
+      const result = calculateTradeCreditMatrix({
+        outstandingAmount: Number(outstandingAmount) || 100000,
+        currentDays: Number(currentDays) || 90,
+        targetDays: Number(targetDays) || 30,
+        borrowingRate: Number(borrowingRate) || 13.0,
+        discountRate: Number(discountRate) || 2.0,
+        discountDays: Number(discountDays) || 10,
+      });
+
+      res.json({ matrix: result, success: true });
+    } catch (err: any) {
+      console.error("Trade credit matrix calculation error:", err);
+      res.status(500).json({ error: err.message || "Failed to calculate matrix" });
+    }
+  });
+
+  app.post("/api/negotiation/strategy", requireAuth, requireOrganization, async (req, res) => {
+    try {
+      const { orgId } = getAuthContext(req);
+      const { buyerId, recommendedTerms, objective, constraints, persona, borrowingRate } = req.body;
+      let buyer = buyerId ? db.buyers.get(buyerId) : null;
+      if (!buyer || buyer.organization_id !== orgId) {
+        buyer = Array.from(db.buyers.values()).find(
+          (b) =>
+            b.organization_id === orgId &&
+            (b.id.toLowerCase() === (buyerId || "").toLowerCase() ||
+             b.name.toLowerCase().includes((buyerId || "").toLowerCase()))
+        ) || Array.from(db.buyers.values()).find(b => b.organization_id === orgId) || null;
+      }
+      if (!buyer) {
+        return res.status(404).json({ error: "Buyer not found to generate strategy" });
+      }
 
       const input: NegotiationStrategyInput = {
         buyerName: buyer.name,
@@ -457,6 +910,8 @@ async function startServer() {
         latePaymentRate: buyer.late_payment_rate,
         annualVolume: buyer.annual_transaction_value,
         relationshipMonths: buyer.relationship_months,
+        persona: (persona as any) || "procurement",
+        borrowingRate: Number(borrowingRate) || 13.0,
         objective,
         constraints,
       };
@@ -469,22 +924,31 @@ async function startServer() {
     }
   });
 
-  app.post("/api/negotiation/generate-message", async (req, res) => {
+  app.post("/api/negotiation/generate-message", requireAuth, requireOrganization, async (req, res) => {
     try {
-      const { buyerId, tone, proposedTerms, customContext } = req.body;
-      const buyer = db.buyers.get(buyerId || "buyer_acme_corp");
-      if (!buyer) return res.status(404).json({ error: "Buyer not found" });
+      const { orgId, user } = getAuthContext(req);
+      const { buyerId, tone, proposedTerms, customContext, channel, persona, includeSection43Bh } = req.body;
+      let buyer = buyerId ? db.buyers.get(buyerId) : null;
+      if (!buyer || buyer.organization_id !== orgId) {
+        buyer = Array.from(db.buyers.values()).find(b => b.organization_id === orgId) || null;
+      }
+      if (!buyer) {
+        return res.status(404).json({ error: "Buyer not found to generate message" });
+      }
 
-      const user = db.users.get("user_alex_cfo");
       const input: MessageGenerationInput = {
         buyerName: buyer.name,
         contactName: buyer.contact_name,
         contactEmail: buyer.contact_email,
-        senderName: user ? user.name : "Alex Sterling",
+        contactPhone: "+15552348901",
+        senderName: user ? user.name : "Finance Lead",
         senderTitle: user ? user.title : "CFO & VP Finance",
         currentTerms: buyer.current_payment_terms,
         proposedTerms: proposedTerms || "Net 15",
         tone: (tone as any) || "professional",
+        channel: (channel as any) || "email",
+        persona: (persona as any) || "procurement",
+        includeSection43Bh: includeSection43Bh !== false,
         annualGrowth: "40% YoY",
         customContext,
       };
@@ -497,11 +961,14 @@ async function startServer() {
     }
   });
 
-  app.put("/api/negotiation/session/:id", (req, res) => {
+  app.put("/api/negotiation/session/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const session = db.negotiationSessions.get(req.params.id);
-    if (!session) return res.status(404).json({ error: "Session not found" });
+    if (!session || session.organization_id !== orgId) {
+      return res.status(404).json({ error: "Session not found in current organization scope" });
+    }
 
-    const updated = { ...session, ...req.body, updated_at: new Date().toISOString() };
+    const updated = { ...session, ...req.body, organization_id: orgId, updated_at: new Date().toISOString() };
     db.negotiationSessions.set(session.id, updated);
     res.json({ session: updated, success: true });
   });
@@ -509,21 +976,26 @@ async function startServer() {
   // ==========================================
   // PROPOSALS ENDPOINTS
   // ==========================================
-  app.get("/api/proposals", (req, res) => {
+  app.get("/api/proposals", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const list = Array.from(db.proposals.values()).filter(
-      (p) => p.organization_id === "org_lumina_01"
+      (p) => p.organization_id === orgId
     );
     res.json({ proposals: list });
   });
 
-  app.get("/api/proposals/:id", (req, res) => {
+  app.get("/api/proposals/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const proposal = db.proposals.get(req.params.id);
-    if (!proposal) return res.status(404).json({ error: "Proposal not found" });
+    if (!proposal || proposal.organization_id !== orgId) {
+      return res.status(404).json({ error: "Proposal not found in current organization scope" });
+    }
     const buyer = db.buyers.get(proposal.buyer_id);
     res.json({ proposal, buyer });
   });
 
-  app.post("/api/proposals", (req, res) => {
+  app.post("/api/proposals", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const {
       buyer_id,
       title,
@@ -536,12 +1008,12 @@ async function startServer() {
       notes,
     } = req.body;
 
-    const buyer = db.buyers.get(buyer_id || "buyer_acme_corp");
+    const buyer = buyer_id ? db.buyers.get(buyer_id) : null;
     const newProposal: Proposal = {
-      id: `prop_${Date.now()}`,
-      organization_id: "org_lumina_01",
-      buyer_id: buyer ? buyer.id : "buyer_acme_corp",
-      buyer_name: buyer ? buyer.name : "Enterprise Partner",
+      id: `prop_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organization_id: orgId,
+      buyer_id: buyer ? buyer.id : (buyer_id || ""),
+      buyer_name: buyer ? buyer.name : (req.body.buyer_name || "Enterprise Partner"),
       title: title || `Payment Terms Optimization Proposal — ${buyer ? buyer.name : "Client"}`,
       current_terms: buyer ? buyer.current_payment_terms : "Net 60",
       proposed_terms: proposed_terms || "30% Adv + Net 30",
@@ -557,7 +1029,7 @@ async function startServer() {
       discount_days: Number(discount_days) || 10,
       late_fee_percentage: Number(late_fee_percentage) || 1.5,
       notes: notes || "Includes 2% prompt settlement incentive clause.",
-      status: "draft",
+      status: (req.body.status as any) || "draft",
       created_at: new Date().toISOString(),
       expires_at: new Date(Date.now() + 45 * 86400000).toISOString(),
     };
@@ -566,10 +1038,13 @@ async function startServer() {
     res.status(201).json({ proposal: newProposal, success: true });
   });
 
-  app.put("/api/proposals/:id/status", (req, res) => {
+  app.put("/api/proposals/:id/status", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const { status } = req.body;
     const proposal = db.proposals.get(req.params.id);
-    if (!proposal) return res.status(404).json({ error: "Proposal not found" });
+    if (!proposal || proposal.organization_id !== orgId) {
+      return res.status(404).json({ error: "Proposal not found in current organization scope" });
+    }
 
     const updated: Proposal = { ...proposal, status };
     db.proposals.set(proposal.id, updated);
@@ -579,24 +1054,28 @@ async function startServer() {
   // ==========================================
   // CASH FLOW FORECAST & SIMULATOR
   // ==========================================
-  app.get("/api/cashflow/forecast", (req, res) => {
+  app.get("/api/cashflow/forecast", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const timeframe = (req.query.timeframe as any) || "90D";
-    const forecast = db.getCashFlowForecast("org_lumina_01", timeframe);
+    const forecast = db.getCashFlowForecast(orgId, timeframe);
     res.json(forecast);
   });
 
   // ==========================================
   // AI INSIGHTS FEED
   // ==========================================
-  app.get("/api/insights", (req, res) => {
+  app.get("/api/insights", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const list = Array.from(db.insights.values()).filter(
-      (i) => i.organization_id === "org_lumina_01"
+      (i) => i.organization_id === orgId
     );
     res.json({ insights: list });
   });
 
-  app.delete("/api/insights/:id", (req, res) => {
-    if (db.insights.has(req.params.id)) {
+  app.delete("/api/insights/:id", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
+    const insight = db.insights.get(req.params.id);
+    if (insight && insight.organization_id === orgId) {
       db.insights.delete(req.params.id);
       return res.json({ success: true });
     }
@@ -606,9 +1085,10 @@ async function startServer() {
   // ==========================================
   // REPORTS
   // ==========================================
-  app.get("/api/reports/aging", (req, res) => {
+  app.get("/api/reports/aging", requireAuth, requireOrganization, (req, res) => {
+    const { orgId } = getAuthContext(req);
     const invoices = Array.from(db.invoices.values()).filter(
-      (i) => i.organization_id === "org_lumina_01" && i.status !== "Paid" && i.status !== "Draft"
+      (i) => i.organization_id === orgId && i.status !== "Paid" && i.status !== "Draft"
     );
 
     const aging = {
@@ -621,12 +1101,12 @@ async function startServer() {
 
     invoices.forEach((i) => {
       if (i.status === "Overdue") {
-        if (i.overdue_days <= 30) aging.days_1_30 += i.amount;
-        else if (i.overdue_days <= 60) aging.days_31_60 += i.amount;
-        else if (i.overdue_days <= 90) aging.days_61_90 += i.amount;
-        else aging.days_over_90 += i.amount;
+        if (i.overdue_days <= 30) aging.days_1_30 += (i.amount || 0);
+        else if (i.overdue_days <= 60) aging.days_31_60 += (i.amount || 0);
+        else if (i.overdue_days <= 90) aging.days_61_90 += (i.amount || 0);
+        else aging.days_over_90 += (i.amount || 0);
       } else {
-        aging.current += i.amount;
+        aging.current += (i.amount || 0);
       }
     });
 
@@ -637,12 +1117,20 @@ async function startServer() {
   // HEALTH & DIAGNOSTIC TEST
   // ==========================================
   app.get("/api/health", (req, res) => {
+    const { organization } = getAuthContext(req);
     res.json({
       status: "ok",
       server_time: new Date().toISOString(),
       gemini_configured: Boolean(process.env.GEMINI_API_KEY),
-      organization: "Apex Global Manufacturing & Supply",
+      organization: organization ? organization.name : "PayTerms AI Enterprise",
     });
+  });
+
+  // ==========================================
+  // API 404 CATCH-ALL (PREVENTS HTML RETURN FOR API ENDPOINTS)
+  // ==========================================
+  app.all("/api/*", (req, res) => {
+    res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
   });
 
   // ==========================================

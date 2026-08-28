@@ -9,6 +9,40 @@ export interface User {
   created_at: string;
 }
 
+export interface AuthPersona {
+  id: string;
+  name: string;
+  email: string;
+  role: "Owner" | "Admin" | "Member";
+  title: string;
+  avatar_url: string;
+  company: string;
+  badge: string;
+  focus: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: User;
+  organization: Organization;
+  session?: {
+    id: string;
+    token: string;
+    user_id: string;
+    created_at: string;
+    expires_at: string;
+    mfa_verified?: boolean;
+  };
+  permissions?: {
+    canApproveProposals: boolean;
+    canEditSettings: boolean;
+    canExportReports: boolean;
+    canInitiateNegotiations: boolean;
+    canViewExecutiveMetrics: boolean;
+  };
+  message?: string;
+}
+
 export interface Organization {
   id: string;
   name: string;
@@ -41,6 +75,7 @@ export interface Buyer {
   health_score: number;
   contact_name: string;
   contact_email: string;
+  contact_phone?: string;
   notes: string;
   created_at: string;
   updated_at: string;
@@ -145,6 +180,75 @@ export interface Proposal {
   status: "draft" | "sent" | "accepted" | "declined";
   created_at: string;
   expires_at: string;
+}
+
+export interface ContractAnalysisResult {
+  buyer_name: string;
+  supplier_name: string;
+  invoice_or_po_number: string;
+  invoice_date: string;
+  stated_payment_terms: string;
+  extracted_payment_terms?: string;
+  effective_payment_days?: number;
+  risk_level?: "low" | "medium" | "high";
+  section_43b_h_applicable?: boolean;
+  hidden_clauses?: { clause_type: string; severity: string; description: string }[];
+  recommended_negotiation_strategy?: string;
+  due_date: string;
+  total_amount_receivable: number;
+  currency: string;
+  contractual_penalties_or_late_interest: string | null;
+  msme_applicable: boolean;
+  vulnerabilities_identified: string[];
+  recommended_counter_terms: {
+    proposed_term: string;
+    rationale: string;
+    buyer_incentive: string;
+  };
+}
+
+export interface TradeCreditMatrixParams {
+  outstandingAmount: number;
+  currentDays: number;
+  targetDays: number;
+  borrowingRate: number; // e.g. 13%
+  discountRate: number; // e.g. 2%
+  discountDays: number; // e.g. 10
+}
+
+export interface TradeCreditMatrixResult {
+  apr: number; // Annualized Percentage Rate of discount
+  borrowingRate: number;
+  isAprHigherThanBorrowing: boolean;
+  interestSaved?: number;
+  interestSavedByAcceleratingTerms?: number;
+  discountCost?: number;
+  costOfGivingDiscount?: number;
+  netFinancialImpact: number;
+  equilibriumDiscountRate: number;
+  cashUnlocked?: number;
+  costOfCapitalSafeguard?: {
+    status: "safe" | "caution" | "critical_costly";
+    headline: string;
+    description: string;
+    recommendedAction: string;
+  };
+  razorpayAlternative: {
+    monthlyRate?: number;
+    monthlyRatePercent?: number;
+    annualizedRatePercent?: number;
+    estimatedCost?: number;
+    estimatedFinancingCost?: number;
+    marginSavedVsDiscount: number;
+    recommendation: string;
+  };
+  sensitivityMatrix: {
+    discountRate: number;
+    discountDays: number;
+    apr: number;
+    netImpact: number;
+    isFeasible: boolean;
+  }[];
 }
 
 export interface AIInsightItem {

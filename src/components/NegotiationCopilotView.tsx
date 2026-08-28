@@ -1,622 +1,589 @@
 import React, { useState, useEffect } from "react";
-import confetti from "canvas-confetti";
-import { Buyer, Invoice, NegotiationSession, NegotiationStrategy } from "../types";
+import {
+  Sparkles,
+  Copy,
+  Check,
+  Send,
+  Mail,
+  MessageCircle,
+  Users,
+  ArrowRight,
+  RotateCcw,
+  Bot,
+  Save,
+  CheckCircle
+} from "lucide-react";
+import { Buyer, NegotiationSession } from "../types";
 import { api } from "../api";
+import { PrimaryButton, SecondaryButton, StatusBadge } from "./ui/DesignSystem";
 
 interface NegotiationCopilotViewProps {
   buyers: Buyer[];
   selectedBuyer: Buyer | null;
   onSelectBuyer: (buyer: Buyer) => void;
-  onCreateProposal: (buyer: Buyer) => void;
+  onCreateProposal?: (buyer: Buyer, proposalData?: any) => void;
+  onNavigateToMatrix?: (amount?: number, currentDays?: number) => void;
+  setActiveView?: (view: string) => void;
 }
 
 export const NegotiationCopilotView: React.FC<NegotiationCopilotViewProps> = ({
-  buyers,
+  buyers = [],
   selectedBuyer,
   onSelectBuyer,
   onCreateProposal,
+  onNavigateToMatrix,
+  setActiveView,
 }) => {
   const currentBuyer = selectedBuyer || buyers[0] || null;
 
-  const [session, setSession] = useState<NegotiationSession | null>(null);
-  const [strategy, setStrategy] = useState<NegotiationStrategy | null>(null);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [generatingMessage, setGeneratingMessage] = useState(false);
-  const [generatingStrategy, setGeneratingStrategy] = useState(false);
-  const [selectedTone, setSelectedTone] = useState<string>("professional");
-  const [targetTerms, setTargetTerms] = useState<string>("Net 15");
-  const [subject, setSubject] = useState<string>("");
-  const [draftBody, setDraftBody] = useState<string>("");
-  const [toEmail, setToEmail] = useState<string>("");
+  const [channel, setChannel] = useState<"email" | "whatsapp" | "meeting">("email");
+  const [subject, setSubject] = useState("");
+  const [draftBody, setDraftBody] = useState("");
   const [copied, setCopied] = useState(false);
-  const [showSendModal, setShowSendModal] = useState(false);
-  const [sendSuccess, setSendSuccess] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  // Tactical Chat Drawer
-  const [chatMessages, setChatMessages] = useState<{ role: "ai" | "user"; text: string }[]>([
+  const [phone, setPhone] = useState(currentBuyer?.contact_phone || "");
+  const [email, setEmail] = useState(currentBuyer?.contact_email || "");
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+
+  // Dynamic calculations based on current buyer metrics
+  const avgDays = currentBuyer?.average_payment_days || 60;
+  const currentTerms = currentBuyer?.current_payment_terms || "Net 60";
+  const targetTerms = "30% Adv + Net 30";
+  const openingOffer = "50% Adv + Net 30";
+  const walkAwayTerms = "Net 45";
+  const annualVal = currentBuyer?.annual_transaction_value || 500000;
+  const estimatedRecovery = Math.round((annualVal * 0.12) / 1000) * 1000;
+
+  // Talking points for meeting channel
+  const meetingPoints = [
+    `Acknowledge the ${currentBuyer?.relationship_months || 18}+ month track record and mutual business growth.`,
+    `Present current DSO impact (${avgDays} days average payment cycle).`,
+    "Propose 30% Advance on order confirmation to cover supplier raw materials.",
+    "Offer Net 30 settlement on balance in exchange for priority delivery scheduling.",
+    "Fall back to Net 45 without advance only if executive approvals are blocked."
+  ];
+
+  // Assistant Chat State
+  const [chatMessages, setChatMessages] = useState<
+    { role: "assistant" | "user"; text: string }[]
+  >([
     {
-      role: "ai",
-      text: `Hello! I am your PayTerms Copilot for ${currentBuyer?.name || "this buyer"}. I've synthesized their payment delay history and prepared a high-leverage opening offer. How would you like to proceed?`,
+      role: "assistant",
+      text: `I've prepared a high-conversion negotiation brief for ${
+        currentBuyer?.name || "the buyer"
+      }. Their payment cycle averages ${avgDays} days. I recommend anchoring at 50% advance to settle comfortably at 30% advance + Net 30.`,
     },
   ]);
   const [chatInput, setChatInput] = useState("");
-  const [chatLoading, setChatLoading] = useState(false);
 
-  // Load session & strategy
-  const loadBuyerSession = async (buyerId: string) => {
-    setLoading(true);
-    try {
-      const res = await api.getNegotiationSession(buyerId);
-      setSession(res.session);
-      setInvoices(res.recentInvoices || []);
-      setSubject(res.session.subject);
-      setDraftBody(res.session.draft_body);
-      setToEmail(res.session.to_email || res.buyer.contact_email);
-      setTargetTerms(res.session.target_terms || "Net 15");
-      setSelectedTone(res.session.tone || "professional");
+  const populateDefaultDrafts = (buyerName: string) => {
+    setSubject(`Proposal: Updated Payment Terms for ${buyerName} Partnership`);
+    setDraftBody(
+`Dear Procurement Team,
 
-      // Also generate structured strategy
-      const stratRes = await api.generateNegotiationStrategy({
-        buyerId,
-        recommendedTerms: res.session.target_terms || "Net 15",
-      });
-      setStrategy(stratRes.strategy);
-    } catch (err) {
-      console.error("Failed to load session:", err);
-    } finally {
-      setLoading(false);
-    }
+Thank you for your ongoing partnership with our team over the past ${currentBuyer?.relationship_months || 18} months. As we prepare our production schedule and inventory allocations for the upcoming quarter, we are updating our standard vendor agreement terms.
+
+To ensure uninterrupted supply and prioritized manufacturing schedules, we are proposing updated terms:
+• 30% Advance on Purchase Order confirmation
+• Net 30 Days on the remaining invoice balance
+
+This structure enables us to absorb upstream raw material volatility while maintaining our standard delivery guarantees.
+
+We value our close collaboration and would be glad to discuss this on a brief call this week.
+
+Warm regards,
+Alex Rivera
+Finance & Operations`
+    );
   };
 
   useEffect(() => {
     if (currentBuyer) {
-      loadBuyerSession(currentBuyer.id);
-      setChatMessages([
-        {
-          role: "ai",
-          text: `Negotiation workspace ready for ${currentBuyer.name}. Average payment delay is ${currentBuyer.average_payment_days} days (${currentBuyer.late_payment_rate}% late rate). Ask me any tactical question or request custom draft tweaks.`,
-        },
-      ]);
+      populateDefaultDrafts(currentBuyer.name);
+      setPhone(currentBuyer.contact_phone || "");
+      setEmail(currentBuyer.contact_email || "");
     }
   }, [currentBuyer?.id]);
 
-  // Handle Tone Change & Regeneration
-  const handleRegenerate = async (toneToUse?: string) => {
-    if (!currentBuyer) return;
-    const tone = toneToUse || selectedTone;
-    setGeneratingMessage(true);
-    try {
-      const res = await api.generateNegotiationMessage({
-        buyerId: currentBuyer.id,
-        tone,
-        proposedTerms: targetTerms,
-      });
-      setSubject(res.message.subject);
-      setDraftBody(res.message.body);
-      setSelectedTone(tone);
-    } catch (err) {
-      console.error("Failed to generate message:", err);
-    } finally {
-      setGeneratingMessage(false);
-    }
-  };
-
   const handleCopy = () => {
-    navigator.clipboard.writeText(`${subject}\n\n${draftBody}`);
+    let contentToCopy = draftBody;
+    if (channel === "email") {
+      contentToCopy = `Subject: ${subject}\n\n${draftBody}`;
+    } else if (channel === "meeting") {
+      contentToCopy = meetingPoints.map((pt, i) => `${i + 1}. ${pt}`).join("\n");
+    }
+    navigator.clipboard.writeText(contentToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSendProposal = () => {
-    setShowSendModal(true);
+  const handleSaveDraft = async () => {
+    if (!currentBuyer) return;
+    setIsSavingDraft(true);
+    try {
+      await api.createProposal({
+        buyer_id: currentBuyer.id,
+        buyer_name: currentBuyer.name,
+        title: subject || `Negotiation Strategy Draft — ${currentBuyer.name}`,
+        status: "draft",
+        proposed_terms: targetTerms,
+        current_terms: currentTerms,
+        notes: draftBody,
+      });
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      console.error("Failed to persist negotiation draft to proposals:", err);
+    } finally {
+      setIsSavingDraft(false);
+    }
   };
 
-  const confirmSend = () => {
-    setSendSuccess(true);
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ["#c2652a", "#fbe8d8", "#3a302a", "#10b981"],
-    });
-    setTimeout(() => {
-      setShowSendModal(false);
-      setSendSuccess(false);
-    }, 2500);
-  };
+  const handleGenerateNewMessage = async (customPrompt?: string) => {
+    if (!currentBuyer) return;
+    setIsGenerating(true);
+    try {
+      const res = await api.generateNegotiationMessage({
+        buyerId: currentBuyer.id,
+        tone: "balanced",
+        channel: channel === "meeting" ? "email" : channel,
+        proposedTerms: targetTerms,
+        customContext: customPrompt,
+      });
 
-  const handleSendChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-
-    const userText = chatInput;
-    setChatMessages((prev) => [...prev, { role: "user", text: userText }]);
-    setChatInput("");
-    setChatLoading(true);
-
-    setTimeout(() => {
-      let aiReply = `Based on ${currentBuyer?.name}'s payment pattern, I recommend sticking firmly to the 2% discount incentive. If they push back citing corporate ERP constraints, offer to grandfather current POs while applying new terms to all Q3/Q4 purchase orders.`;
-      if (userText.toLowerCase().includes("discount") || userText.toLowerCase().includes("2%")) {
-        aiReply = `Offering 2% early settlement discount (2/10 Net 30) gives their AP team an immediate ROI justification to bypass default Net 60 approvals.`;
-      } else if (userText.toLowerCase().includes("milestone") || userText.toLowerCase().includes("advance")) {
-        aiReply = `For large purchase orders exceeding $50k, propose: 30% upon PO confirmation, 40% on dispatch, and 30% final balance Net 30.`;
+      if (res && res.message) {
+        if (channel === "email" && res.message.subject) {
+          setSubject(res.message.subject);
+        }
+        if (res.message.body) {
+          setDraftBody(res.message.body);
+        }
       }
-      setChatMessages((prev) => [...prev, { role: "ai", text: aiReply }]);
-      setChatLoading(false);
+    } catch (err) {
+      console.error("Failed to generate AI message:", err);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleSendChat = async (promptText: string) => {
+    const text = promptText || chatInput;
+    if (!text.trim()) return;
+
+    const userMsg = text.trim();
+    setChatMessages((prev) => [...prev, { role: "user", text: userMsg }]);
+    setChatInput("");
+
+    // Simulate intelligent response + refine draft
+    setIsGenerating(true);
+    setTimeout(() => {
+      let assistantReply = "";
+      if (userMsg.toLowerCase().includes("less aggressive") || userMsg.toLowerCase().includes("gentle")) {
+        assistantReply = "I've softened the tone, focusing on mutual partnership benefits and supply consistency rather than hard payment deadlines.";
+        setDraftBody(
+`Dear Partner Team,
+
+We deeply value our working relationship with ${currentBuyer?.name || "your team"}. To support our continued growth and ensure priority fulfillment, we'd love to explore adjusting our payment cadence to 30% advance with Net 30 terms.
+
+Let us know if you'd be open to a brief chat to align on what works best for both teams.
+
+Best,
+Alex Rivera`
+        );
+      } else if (userMsg.toLowerCase().includes("relationship")) {
+        assistantReply = "Emphasized the 18+ month track record, highlighting reliability and mutual volume growth.";
+      } else {
+        assistantReply = "Updated the message based on your guidance. You can review the draft or copy it directly.";
+      }
+
+      setChatMessages((prev) => [...prev, { role: "assistant", text: assistantReply }]);
+      setIsGenerating(false);
     }, 600);
   };
 
   if (!currentBuyer) {
     return (
-      <div className="p-8 text-center bg-white rounded-2xl border border-[#d8d0c8]">
-        <p className="text-sm text-[#605850]">Please select an enterprise buyer to start negotiating.</p>
+      <div className="p-12 text-center bg-white rounded-2xl border border-[#E5E1D8] space-y-4 max-w-md mx-auto my-12">
+        <Sparkles className="w-10 h-10 text-[#84340e] mx-auto" />
+        <div className="space-y-1">
+          <h3 className="text-base font-bold text-[#1a1c1a]">No buyer available for negotiation</h3>
+          <p className="text-xs text-[#6B665F]">
+            Add or select a buyer to generate AI-backed negotiation strategies, talking points, and tailored counter-proposals.
+          </p>
+        </div>
+        {setActiveView && (
+          <PrimaryButton size="sm" onClick={() => setActiveView("buyers")}>
+            Go to Buyers
+          </PrimaryButton>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
+    <div className="max-w-7xl mx-auto space-y-6 pb-16">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#d8d0c8]/60 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5E1D8] pb-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider uppercase text-[#c2652a]">
-              Commercial Negotiation Suite
-            </span>
-            <span className="text-xs text-[#9a9088]">•</span>
-            <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Live Copilot Active
-            </span>
-          </div>
-          <h1 className="font-['EB_Garamond',serif] text-3xl sm:text-4xl font-bold text-[#3a302a] tracking-tight mt-0.5">
-            Negotiation Copilot
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a1c1a] tracking-tight">
+            {currentBuyer?.name || "Negotiation"} Strategy
           </h1>
+          <p className="text-xs sm:text-sm text-[#6B665F] mt-0.5">Negotiation Setup</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Buyer Switcher */}
-          <div className="relative">
-            <select
-              value={currentBuyer.id}
-              onChange={(e) => {
-                const b = buyers.find((x) => x.id === e.target.value);
-                if (b) onSelectBuyer(b);
-              }}
-              className="appearance-none bg-white border border-[#d8d0c8] rounded-xl px-3.5 py-2 pr-9 text-xs font-bold text-[#3a302a] hover:border-[#c2652a] focus:outline-none focus:ring-2 focus:ring-[#c2652a]/20 cursor-pointer shadow-2xs"
-            >
-              {buyers.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.current_payment_terms})
-                </option>
-              ))}
-            </select>
-            <span className="material-symbols-outlined absolute right-2.5 top-2.5 text-[18px] text-[#78706a] pointer-events-none">
-              expand_more
-            </span>
-          </div>
-
-          <button
-            onClick={() => onCreateProposal(currentBuyer)}
-            className="px-3.5 py-2 rounded-xl border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-xs font-bold text-[#3a302a] transition-colors flex items-center gap-1.5 shadow-2xs"
+        <div className="flex items-center gap-2.5">
+          <SecondaryButton
+            size="sm"
+            onClick={() => currentBuyer && populateDefaultDrafts(currentBuyer.name)}
+            icon={RotateCcw}
           >
-            <span className="material-symbols-outlined text-[16px] text-[#c2652a]">description</span>
-            <span>Create Formal Proposal</span>
-          </button>
+            Discard Draft
+          </SecondaryButton>
+
+          <PrimaryButton
+            size="sm"
+            onClick={() => handleGenerateNewMessage()}
+            isLoading={isGenerating}
+            icon={Sparkles}
+          >
+            Generate Message
+          </PrimaryButton>
         </div>
       </div>
 
-      {/* Main Grid: Left Context (4 Cols) + Right Copilot (8 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Buyer Context & Health Metrics */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* Buyer Details & Circular Health Score */}
-          <div className="p-6 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-                  {currentBuyer.name}
-                </h2>
-                <p className="text-xs text-[#78706a]">{currentBuyer.industry}</p>
-                <p className="text-xs text-[#605850] mt-1 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px] text-[#78706a]">mail</span>
-                  {currentBuyer.contact_email} ({currentBuyer.contact_name})
-                </p>
-              </div>
+      {savedToast && (
+        <div className="p-3 rounded-xl bg-[#edf7ee] border border-[#c7e9ce] text-[#2d5738] text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150">
+          <CheckCircle className="w-4 h-4" />
+          <span>Draft successfully saved to your proposal registry.</span>
+        </div>
+      )}
+
+      {/* 2-Column Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column (7 Cols): Comparison + Brief + Draft */}
+        <div className="lg:col-span-7 space-y-5">
+          {/* Terms Comparison Card */}
+          <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] grid grid-cols-2 gap-4">
+            {/* Current Terms */}
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#6B665F]">
+                CURRENT TERMS
+              </span>
+              <div className="text-xl font-bold text-[#1a1c1a]">{currentTerms}</div>
+              <p className="text-xs text-[#6B665F]">Average settlement: {avgDays} days</p>
             </div>
 
-            {/* Circular Health Gauge & Sub-metrics (Matching Stitch mockup) */}
-            <div className="p-4 rounded-2xl bg-[#faf5ee] border border-[#d8d0c8]/60 flex items-center justify-between">
-              <div className="flex items-center gap-3.5">
-                <div className="relative w-14 h-14 flex items-center justify-center">
-                  <svg className="w-14 h-14 -rotate-90" viewBox="0 0 36 36">
-                    <path
-                      className="text-[#ece6dc]"
-                      strokeWidth="3.5"
-                      stroke="currentColor"
-                      fill="none"
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    />
-                    <path
-                      className="text-[#c2652a]"
-                      strokeDasharray={`${currentBuyer.health_score || 82}, 100`}
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                      stroke="currentColor"
-                      fill="none"
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    />
-                  </svg>
-                  <span className="absolute font-['EB_Garamond',serif] text-base font-bold text-[#3a302a]">
-                    {currentBuyer.health_score || 82}
-                  </span>
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-[#3a302a]">
-                    Payment Health Score
-                  </div>
-                  <div className="text-[11px] text-[#78706a]">
-                    Strong commercial solvency
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-right border-l border-[#d8d0c8]/60 pl-3 space-y-1">
-                <div>
-                  <span className="text-[10px] text-[#78706a] block">Avg Days</span>
-                  <span className="text-xs font-bold text-[#3a302a]">
-                    {currentBuyer.average_payment_days} Days
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#78706a] block">Late Rate</span>
-                  <span className="text-xs font-bold text-[#c2652a]">
-                    {currentBuyer.late_payment_rate}% Late
-                  </span>
-                </div>
-              </div>
+            {/* Recommended Target */}
+            <div className="space-y-1 p-3 rounded-xl bg-[#005468]/10 border border-[#005468]/30">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#005468]">
+                RECOMMENDED TARGET
+              </span>
+              <div className="text-xl font-extrabold text-[#005468]">{targetTerms}</div>
+              <p className="text-xs text-[#005468] font-medium">+₹{estimatedRecovery.toLocaleString()} estimated liquidity gain</p>
             </div>
+          </div>
 
-            {/* Invoices List */}
-            <div>
-              <div className="flex items-center justify-between text-xs font-bold text-[#78706a] uppercase tracking-wider mb-2">
-                <span>Recent Invoices</span>
-                <span>{invoices.length} Total</span>
+          {/* AI Strategy Brief */}
+          <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#6B665F]">
+              AI Strategy Brief
+            </h3>
+
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="p-3 rounded-xl bg-[#faf9f6] border border-[#E5E1D8]">
+                <span className="text-[10px] font-bold uppercase text-[#6B665F]">
+                  BEST OPENING
+                </span>
+                <p className="text-xs font-extrabold text-[#1a1c1a] mt-1">{openingOffer}</p>
               </div>
-              <div className="space-y-2">
-                {invoices.slice(0, 4).map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="p-2.5 rounded-xl bg-[#faf5ee] border border-[#d8d0c8]/50 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <div className="font-mono font-semibold text-[#3a302a]">
-                        {inv.invoice_number}
-                      </div>
-                      <div className="text-[10px] text-[#78706a]">Due: {inv.due_date}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-bold text-[#3a302a]">
-                        ${inv.amount.toLocaleString()}
-                      </div>
-                      <span
-                        className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded ${
-                          inv.status === "Paid"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : inv.status === "Overdue"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {inv.status}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+
+              <div className="p-3 rounded-xl bg-[#faf9f6] border border-[#E5E1D8]">
+                <span className="text-[10px] font-bold uppercase text-[#6B665F]">
+                  TARGET
+                </span>
+                <p className="text-xs font-extrabold text-[#84340e] mt-1">{targetTerms}</p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#faf9f6] border border-[#E5E1D8]">
+                <span className="text-[10px] font-bold uppercase text-[#6B665F]">
+                  WALK AWAY
+                </span>
+                <p className="text-xs font-extrabold text-[#1a1c1a] mt-1">{walkAwayTerms}</p>
               </div>
             </div>
           </div>
 
-          {/* Tactical Copilot Assistant Box */}
-          <div className="p-5 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-3">
-            <div className="flex items-center gap-2 pb-2 border-b border-[#d8d0c8]/50">
-              <span className="material-symbols-outlined text-[18px] text-[#c2652a]">
-                support_agent
-              </span>
-              <h3 className="font-bold text-xs text-[#3a302a]">Tactical AI Assistant</h3>
+          {/* Draft Communication Card */}
+          <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#1a1c1a]">Draft Communication</h3>
+
+              {/* Channel Selector Pills */}
+              <div className="flex items-center p-1 rounded-lg bg-[#f4f3f1] border border-[#E5E1D8]">
+                {[
+                  { id: "email", label: "Email", icon: Mail },
+                  { id: "whatsapp", label: "WhatsApp", icon: MessageCircle },
+                  { id: "meeting", label: "Meeting", icon: Users },
+                ].map((ch) => {
+                  const Icon = ch.icon;
+                  return (
+                    <button
+                      key={ch.id}
+                      onClick={() => setChannel(ch.id as any)}
+                      className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                        channel === ch.id
+                          ? "bg-white text-[#1a1c1a] shadow-2xs"
+                          : "text-[#6B665F] hover:text-[#1a1c1a]"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{ch.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1 text-xs">
-              {chatMessages.map((msg, i) => (
+            {/* Email Mode */}
+            {channel === "email" && (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="draft-to" className="block text-xs font-bold text-[#1a1c1a] mb-1">
+                      Recipient Email
+                    </label>
+                    <input
+                      id="draft-to"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="procurement@client.com"
+                      className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#E5E1D8] text-xs font-medium text-[#1a1c1a] focus:outline-none focus:border-[#84340e]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="draft-subject" className="block text-xs font-bold text-[#1a1c1a] mb-1">
+                      Subject Line
+                    </label>
+                    <input
+                      id="draft-subject"
+                      type="text"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#E5E1D8] text-xs font-medium text-[#1a1c1a] focus:outline-none focus:border-[#84340e]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="draft-body" className="block text-xs font-bold text-[#1a1c1a] mb-1">
+                    Message Body
+                  </label>
+                  <textarea
+                    id="draft-body"
+                    rows={9}
+                    value={draftBody}
+                    onChange={(e) => setDraftBody(e.target.value)}
+                    className="w-full p-3.5 rounded-xl bg-white border border-[#E5E1D8] text-xs leading-relaxed text-[#1a1c1a] focus:outline-none focus:border-[#84340e] font-sans"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* WhatsApp Mode (No subject line!) */}
+            {channel === "whatsapp" && (
+              <div className="space-y-3 pt-1">
+                <div>
+                  <label htmlFor="wa-phone" className="block text-xs font-bold text-[#1a1c1a] mb-1">
+                    Recipient Phone Number (with Country Code)
+                  </label>
+                  <input
+                    id="wa-phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#E5E1D8] text-xs font-medium text-[#1a1c1a] focus:outline-none focus:border-[#84340e]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="wa-body" className="block text-xs font-bold text-[#1a1c1a] mb-1">
+                    WhatsApp Message Body
+                  </label>
+                  <textarea
+                    id="wa-body"
+                    rows={8}
+                    value={draftBody}
+                    onChange={(e) => setDraftBody(e.target.value)}
+                    className="w-full p-3.5 rounded-xl bg-white border border-[#E5E1D8] text-xs leading-relaxed text-[#1a1c1a] focus:outline-none focus:border-[#84340e] font-sans"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Meeting Mode */}
+            {channel === "meeting" && (
+              <div className="space-y-3 pt-1">
+                <label className="block text-xs font-bold text-[#1a1c1a]">
+                  Talking Points & Battlecard
+                </label>
+                <div className="space-y-2 p-4 rounded-xl bg-[#faf9f6] border border-[#E5E1D8]">
+                  {meetingPoints.map((pt, idx) => (
+                    <div key={idx} className="flex items-start gap-2 text-xs text-[#1a1c1a]">
+                      <span className="w-5 h-5 rounded-full bg-[#E5E1D8] text-[#1a1c1a] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                        {idx + 1}
+                      </span>
+                      <p className="leading-relaxed">{pt}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E1D8]">
+              <div className="flex items-center gap-2">
+                <SecondaryButton
+                  size="sm"
+                  onClick={handleCopy}
+                  icon={copied ? Check : Copy}
+                >
+                  {copied ? "Copied!" : channel === "email" ? "Copy Email" : channel === "whatsapp" ? "Copy Message" : "Copy Talking Points"}
+                </SecondaryButton>
+
+                {channel === "whatsapp" && phone && (
+                  <a
+                    href={`https://wa.me/${phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(draftBody)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2d5738] text-white text-xs font-bold hover:bg-[#23452c] transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Open WhatsApp</span>
+                  </a>
+                )}
+
+                {channel === "email" && email && (
+                  <a
+                    href={`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(draftBody)}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#005468] text-white text-xs font-bold hover:bg-[#003f4f] transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Open Email</span>
+                  </a>
+                )}
+              </div>
+
+              <PrimaryButton
+                size="sm"
+                onClick={handleSaveDraft}
+                isLoading={isSavingDraft}
+                icon={Save}
+              >
+                Save as Proposal Draft
+              </PrimaryButton>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column (5 Cols): Interactive Assistant Chat */}
+        <div className="lg:col-span-5">
+          <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] shadow-xs flex flex-col h-[620px]">
+            {/* Assistant Header */}
+            <div className="flex items-center gap-2.5 pb-4 border-b border-[#E5E1D8]">
+              <div className="w-8 h-8 rounded-xl bg-[#84340e] text-white flex items-center justify-center">
+                <Bot className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#1a1c1a]">Negotiation Assistant</h3>
+                <p className="text-[11px] text-[#6B665F]">Real-time strategy & script adjustment</p>
+              </div>
+            </div>
+
+            {/* Messages Thread */}
+            <div className="flex-1 overflow-y-auto py-4 space-y-3.5 pr-1">
+              {chatMessages.map((msg, index) => (
                 <div
-                  key={i}
-                  className={`p-2.5 rounded-xl ${
-                    msg.role === "ai"
-                      ? "bg-[#faf5ee] border border-[#d8d0c8]/60 text-[#3a302a]"
-                      : "bg-[#c2652a] text-white ml-4"
+                  key={index}
+                  className={`flex gap-2.5 ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
                   }`}
                 >
-                  <p className="leading-relaxed">{msg.text}</p>
+                  {msg.role === "assistant" && (
+                    <div className="w-6 h-6 rounded-md bg-[#ffdbcf] text-[#84340e] flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold">
+                      AI
+                    </div>
+                  )}
+
+                  <div
+                    className={`max-w-[85%] p-3.5 rounded-2xl text-xs leading-relaxed ${
+                      msg.role === "user"
+                        ? "bg-[#84340e] text-white rounded-tr-none font-medium"
+                        : "bg-[#faf9f6] text-[#1a1c1a] border border-[#E5E1D8] rounded-tl-none"
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
                 </div>
               ))}
-              {chatLoading && (
-                <div className="p-2 rounded-xl bg-[#faf5ee] text-[#78706a] text-[11px] animate-pulse">
-                  Analyzing leverage options...
+
+              {isGenerating && (
+                <div className="flex items-center gap-2 text-xs text-[#6B665F] italic">
+                  <div className="w-4 h-4 border-2 border-[#84340e] border-t-transparent rounded-full animate-spin" />
+                  <span>Assistant is thinking...</span>
                 </div>
               )}
             </div>
 
-            <form onSubmit={handleSendChat} className="flex gap-1.5 pt-1">
+            {/* Quick Action Suggestion Chips */}
+            <div className="pt-2 pb-3 border-t border-[#E5E1D8] flex flex-wrap gap-1.5">
+              {[
+                "Looks good",
+                "Make this less aggressive",
+                "Try again",
+                "Emphasize relationship",
+              ].map((chip, i) => (
+                <button
+                  key={i}
+                  onClick={() => handleSendChat(chip)}
+                  className="px-2.5 py-1 rounded-full bg-[#f4f3f1] hover:bg-[#eae8e5] text-[#1a1c1a] border border-[#E5E1D8] text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            {/* Chat Input Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendChat(chatInput);
+              }}
+              className="flex items-center gap-2 pt-2"
+            >
               <input
                 type="text"
+                placeholder="Ask the assistant to tweak tone, terms..."
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Ask tactical advice (e.g. ERP objection)..."
-                className="flex-1 px-3 py-1.5 rounded-lg bg-[#faf5ee] border border-[#d8d0c8] text-xs text-[#3a302a] focus:outline-none focus:ring-1 focus:ring-[#c2652a]"
+                className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#E5E1D8] text-xs text-[#1a1c1a] focus:outline-none focus:border-[#84340e]"
               />
-              <button
+              <PrimaryButton
                 type="submit"
-                className="p-1.5 rounded-lg bg-[#c2652a] text-white hover:bg-[#a8521d] transition-colors"
+                size="sm"
+                icon={Send}
+                disabled={!chatInput.trim()}
+                className="px-3"
               >
-                <span className="material-symbols-outlined text-[16px]">send</span>
-              </button>
+                Send
+              </PrimaryButton>
             </form>
           </div>
         </div>
-
-        {/* Right Column: Strategy Card & Generated Email Draft */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Burnt Sienna Strategy Copilot Card (Exact match to Stitch UI) */}
-          <div className="p-6 sm:p-7 rounded-3xl bg-[#c2652a] text-white shadow-md shadow-[#c2652a]/20 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-white/20 text-white">
-                Strategy Copilot
-              </span>
-              <span className="text-xs text-white/80 font-medium">
-                Target: {targetTerms} (from {currentBuyer.current_payment_terms})
-              </span>
-            </div>
-
-            <div className="space-y-3.5">
-              {/* Key Leverage */}
-              <div className="space-y-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                  Key Leverage
-                </div>
-                <p className="text-xs sm:text-sm text-white/95 leading-relaxed">
-                  {strategy?.key_leverage ||
-                    `${currentBuyer.name}'s late payment rate on ${currentBuyer.current_payment_terms} invoices is ${currentBuyer.late_payment_rate}%. Use this to justify moving to ${targetTerms} with a 2% early payment discount, offsetting their cash flow impact.`}
-                </p>
-              </div>
-
-              {/* Timing Advantage */}
-              <div className="space-y-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                  Timing Advantage
-                </div>
-                <p className="text-xs sm:text-sm text-white/95 leading-relaxed">
-                  {strategy?.timing_advantage ||
-                    `We are approaching their fiscal quarter-end. Enterprise procurement typically clears accounts payable before closing books. Push for immediate settlement terms.`}
-                </p>
-              </div>
-
-              {/* Relationship Value */}
-              <div className="space-y-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                  Relationship Value
-                </div>
-                <p className="text-xs sm:text-sm text-white/95 leading-relaxed">
-                  {strategy?.relationship_value ||
-                    `Volume with ${currentBuyer.name} has grown 40% YoY. Remind procurement of our 99.4% on-time fulfillment to negotiate favorable terms over rigid default vendor policies.`}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Generated Draft Email Card (Matching Stitch UI) */}
-          <div className="p-6 sm:p-7 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#d8d0c8]/50">
-              <div>
-                <h2 className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-                  Generated Draft
-                </h2>
-                <p className="text-xs text-[#605850]">
-                  Editable proposal email tailored to procurement tone.
-                </p>
-              </div>
-
-              {/* Tone Switcher Pills */}
-              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#faf5ee] rounded-xl border border-[#d8d0c8]/60">
-                {[
-                  { id: "professional", label: "Professional" },
-                  { id: "friendly", label: "Friendly" },
-                  { id: "firm", label: "Firm" },
-                  { id: "whatsapp", label: "WhatsApp" },
-                  { id: "meeting_points", label: "Talking Points" },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => handleRegenerate(t.id)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                      selectedTone === t.id
-                        ? "bg-[#c2652a] text-white shadow-2xs"
-                        : "text-[#605850] hover:text-[#3a302a]"
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Email Meta Fields */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="text-[11px] font-bold text-[#78706a] uppercase block mb-1">
-                  Recipient To
-                </label>
-                <input
-                  type="email"
-                  value={toEmail}
-                  onChange={(e) => setToEmail(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#faf5ee] border border-[#d8d0c8] text-xs text-[#3a302a] font-medium focus:outline-none focus:ring-1 focus:ring-[#c2652a]"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-[#78706a] uppercase block mb-1">
-                  Target Terms
-                </label>
-                <select
-                  value={targetTerms}
-                  onChange={(e) => {
-                    setTargetTerms(e.target.value);
-                  }}
-                  className="w-full px-3 py-2 rounded-xl bg-[#faf5ee] border border-[#d8d0c8] text-xs text-[#3a302a] font-medium focus:outline-none focus:ring-1 focus:ring-[#c2652a]"
-                >
-                  <option value="Net 15">Net 15 (2/10 Net 30)</option>
-                  <option value="30% Adv + Net 30">30% Advance + Net 30</option>
-                  <option value="Net 30">Net 30 (Strict SLA)</option>
-                  <option value="50% Adv + Net 15">50% Advance + Net 15</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-bold text-[#78706a] uppercase block mb-1">
-                Subject Line
-              </label>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#faf5ee] border border-[#d8d0c8] text-xs text-[#3a302a] font-semibold focus:outline-none focus:ring-1 focus:ring-[#c2652a]"
-              />
-            </div>
-
-            {/* Email Body Textarea */}
-            <div>
-              <label className="text-[11px] font-bold text-[#78706a] uppercase block mb-1">
-                Message Body
-              </label>
-              <textarea
-                rows={11}
-                value={draftBody}
-                onChange={(e) => setDraftBody(e.target.value)}
-                className="w-full p-4 rounded-2xl bg-[#faf5ee] border border-[#d8d0c8] text-xs sm:text-sm text-[#3a302a] font-sans leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#c2652a]/20 resize-y"
-              />
-            </div>
-
-            {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <button
-                onClick={() => handleRegenerate()}
-                disabled={generatingMessage}
-                className="px-3.5 py-2 rounded-xl border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-xs font-bold text-[#3a302a] transition-colors flex items-center gap-1.5"
-              >
-                <span className={`material-symbols-outlined text-[16px] text-[#c2652a] ${generatingMessage ? "animate-spin" : ""}`}>
-                  auto_awesome
-                </span>
-                <span>{generatingMessage ? "Synthesizing..." : "Regenerate with Gemini"}</span>
-              </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleCopy}
-                  className="px-3.5 py-2 rounded-xl border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-xs font-bold text-[#3a302a] transition-colors flex items-center gap-1.5"
-                >
-                  <span className="material-symbols-outlined text-[16px]">
-                    {copied ? "check" : "content_copy"}
-                  </span>
-                  <span>{copied ? "Copied!" : "Copy Email"}</span>
-                </button>
-
-                <button
-                  onClick={handleSendProposal}
-                  className="px-5 py-2 rounded-xl bg-[#c2652a] hover:bg-[#a8521d] text-white text-xs font-bold shadow-md shadow-[#c2652a]/25 transition-all flex items-center gap-1.5 hover:scale-[1.02] active:scale-[0.98]"
-                >
-                  <span className="material-symbols-outlined text-[16px]">send</span>
-                  <span>Send Proposal</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
-
-      {/* Send Confirmation Modal */}
-      {showSendModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-[#d8d0c8] shadow-2xl max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            {sendSuccess ? (
-              <div className="text-center py-6 space-y-3">
-                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-                  <span className="material-symbols-outlined text-[32px]">check_circle</span>
-                </div>
-                <h3 className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-                  Proposal Dispatched!
-                </h3>
-                <p className="text-xs text-[#605850]">
-                  Sent successfully to <strong>{toEmail}</strong>. A copy has been archived in your Proposals hub.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between pb-3 border-b border-[#d8d0c8]/60">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-[#fbe8d8] text-[#c2652a] flex items-center justify-center">
-                      <span className="material-symbols-outlined text-[16px]">outgoing_mail</span>
-                    </div>
-                    <h3 className="font-['EB_Garamond',serif] text-xl font-bold text-[#3a302a]">
-                      Confirm Proposal Transmission
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => setShowSendModal(false)}
-                    className="text-[#78706a] hover:text-[#3a302a]"
-                  >
-                    <span className="material-symbols-outlined text-[20px]">close</span>
-                  </button>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#faf5ee] border border-[#d8d0c8]/60 text-xs space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-[#78706a]">Buyer:</span>
-                    <span className="font-bold text-[#3a302a]">{currentBuyer.name}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#78706a]">Recipient:</span>
-                    <span className="font-mono text-[#3a302a]">{toEmail}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#78706a]">Target Terms:</span>
-                    <span className="font-bold text-[#c2652a]">{targetTerms}</span>
-                  </div>
-                </div>
-
-                <p className="text-xs text-[#605850] leading-relaxed">
-                  This will dispatch the formatted payment terms agreement to procurement and initialize automated delivery tracking.
-                </p>
-
-                <div className="flex items-center gap-2 pt-2">
-                  <button
-                    onClick={() => setShowSendModal(false)}
-                    className="flex-1 py-2.5 rounded-xl border border-[#d8d0c8] text-xs font-bold text-[#3a302a] hover:bg-[#faf5ee] transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={confirmSend}
-                    className="flex-1 py-2.5 rounded-xl bg-[#c2652a] hover:bg-[#a8521d] text-white text-xs font-bold shadow-sm transition-all"
-                  >
-                    Confirm & Send
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

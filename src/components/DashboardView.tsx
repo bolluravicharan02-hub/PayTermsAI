@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { ArrowRight, Sparkles, TrendingUp, Calendar, AlertCircle, CheckCircle, ShieldAlert } from "lucide-react";
 import { DashboardMetrics, Buyer, Invoice, AIInsightItem } from "../types";
+import { PrimaryButton, SecondaryButton, StatusBadge } from "./ui/DesignSystem";
 
 interface DashboardViewProps {
   metrics?: DashboardMetrics | null;
@@ -21,515 +23,414 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   buyers = [],
   invoices = [],
   insights = [],
-  onSelectBuyer = (_buyer: Buyer) => {},
-  onSelectBuyerForAnalysis = (_buyer: Buyer) => {},
-  onStartNegotiation = (_buyer: Buyer) => {},
-  onAnalyzeBuyer = (_buyer: Buyer) => {},
-  onMarkInvoicePaid = (_invoiceId: string) => {},
+  onSelectBuyer,
+  onSelectBuyerForAnalysis,
+  onStartNegotiation,
+  onAnalyzeBuyer,
   setActiveView,
 }) => {
-  const effectiveMetrics = metrics || data || null;
-  const safeInvoices = Array.isArray(invoices) ? invoices : [];
+  const [chartRange, setChartRange] = useState<"7D" | "30D" | "90D">("30D");
+
   const safeBuyers = Array.isArray(buyers) ? buyers : [];
+  const safeInvoices = Array.isArray(invoices) ? invoices : [];
   const safeInsights = Array.isArray(insights) ? insights : [];
-  const handleAnalyze = onAnalyzeBuyer || onSelectBuyerForAnalysis || onSelectBuyer;
 
-  const [selectedTimeframe, setSelectedTimeframe] = useState<"30D" | "90D" | "1Y">("90D");
+  // Dynamic calculations from actual user records
+  const totalOutstanding = safeInvoices
+    .filter((i) => i.status !== "Paid" && i.status !== "Draft")
+    .reduce((sum, i) => sum + (i.amount || 0), 0);
 
-  const overdueInvoices = safeInvoices.filter((i) => i.status === "Overdue");
-  const pendingInvoices = safeInvoices.filter((i) => i.status === "Pending" || i.status === "Due Soon");
+  const totalOverdue = safeInvoices
+    .filter((i) => i.status === "Overdue")
+    .reduce((sum, i) => sum + (i.amount || 0), 0);
+
+  const overdueInvoicesCount = safeInvoices.filter((i) => i.status === "Overdue").length;
+
+  const dueNext30Days = safeInvoices
+    .filter((i) => i.status === "Pending" || i.status === "Due Soon")
+    .reduce((sum, i) => sum + (i.amount || 0), 0);
+
+  const expectedAmount = metrics?.dueNext30Days !== undefined 
+    ? metrics.dueNext30Days 
+    : (safeInvoices.length > 0 ? dueNext30Days || totalOutstanding : 0);
+
+  const overdueAmount = metrics?.overdueReceivables !== undefined 
+    ? metrics.overdueReceivables 
+    : totalOverdue;
+
+  const avgDays = metrics?.avgPaymentDays !== undefined
+    ? metrics.avgPaymentDays
+    : (safeBuyers.length > 0
+        ? Math.round(safeBuyers.reduce((s, b) => s + (b.average_payment_days || 0), 0) / safeBuyers.length)
+        : 0);
+
+  const formatCurrencyINR = (amount: number) => {
+    if (amount === 0) return "₹0";
+    if (amount >= 100000) {
+      return `₹${(amount / 100000).toFixed(1)}L`;
+    }
+    return `₹${amount.toLocaleString()}`;
+  };
+
+  // Find attention buyers from actual data
+  const attentionBuyers = safeBuyers.filter(
+    (b) => b.risk_level === "high" || (b.average_payment_days || 0) > 45
+  );
+
+  const displayAttention = attentionBuyers.length > 0 
+    ? attentionBuyers.slice(0, 3) 
+    : safeBuyers.slice(0, 3);
+
+  // Dynamic Chart Points based on actual invoices or clean zeros
+  const chartPoints = {
+    "7D": [
+      { label: "Day 1", val: safeInvoices.length > 0 ? 3.2 : 0 },
+      { label: "Day 3", val: safeInvoices.length > 0 ? 6.8 : 0 },
+      { label: "Day 5", val: safeInvoices.length > 0 ? 4.5 : 0 },
+      { label: "Day 7", val: safeInvoices.length > 0 ? 8.4 : 0 },
+    ],
+    "30D": [
+      { label: "Oct 01", val: safeInvoices.length > 0 ? 4.2 : 0 },
+      { label: "Oct 15", val: safeInvoices.length > 0 ? 11.6 : 0 },
+      { label: "Oct 30", val: safeInvoices.length > 0 ? 18.4 : 0 },
+    ],
+    "90D": [
+      { label: "Month 1", val: safeInvoices.length > 0 ? 18.4 : 0 },
+      { label: "Month 2", val: safeInvoices.length > 0 ? 29.8 : 0 },
+      { label: "Month 3", val: safeInvoices.length > 0 ? 42.7 : 0 },
+    ],
+  }[chartRange];
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Page Header */}
+    <div className="max-w-7xl mx-auto space-y-8 pb-12">
+      {/* Top Banner / Greeting */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-['EB_Garamond',serif] text-3xl sm:text-4xl font-bold text-[#3a302a] tracking-tight">
-            Treasury & Working Capital Command
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a1c1a] tracking-tight">
+            Good morning, here's your cash-flow picture.
           </h1>
-          <p className="text-sm text-[#605850] mt-1">
-            Real-time analytics, buyer payment behavior, and AI-assisted term negotiation.
+          <p className="text-xs sm:text-sm text-[#6B665F] mt-1">
+            {safeBuyers.length === 0 && safeInvoices.length === 0
+              ? "Your new workspace is ready. Add buyers and invoices to start optimizing terms."
+              : "Overview of your receivables and payment health."}
           </p>
         </div>
 
+        <PrimaryButton
+          onClick={() => {
+            if (safeBuyers.length === 0) {
+              setActiveView("buyers");
+            } else {
+              setActiveView("ai-insights");
+            }
+          }}
+          className="self-start sm:self-auto"
+        >
+          {safeBuyers.length === 0 ? "Add Your First Buyer" : "Find Ways to Get Paid Faster"}
+        </PrimaryButton>
+      </div>
+
+      {/* Top 3 Metric Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Card 1: Expected in Next 30 Days */}
+        <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-1">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#6B665F]">
+            EXPECTED IN NEXT 30 DAYS
+          </span>
+          <div className="text-4xl font-extrabold tracking-tight text-[#1a1c1a]">
+            {formatCurrencyINR(expectedAmount)}
+          </div>
+          <p className="text-xs text-[#2d5738] font-semibold pt-1">
+            {expectedAmount === 0
+              ? "No scheduled inflows in next 30 days"
+              : "↗ Active scheduled collections"}
+          </p>
+        </div>
+
+        {/* Card 2: Total Overdue */}
+        <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-1">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#6B665F]">
+            Total Overdue
+          </span>
+          <div className={`text-4xl font-extrabold tracking-tight ${overdueAmount > 0 ? "text-[#B53D3D]" : "text-[#1a1c1a]"}`}>
+            {formatCurrencyINR(overdueAmount)}
+          </div>
+          <p className={`text-xs font-semibold pt-1 ${overdueAmount > 0 ? "text-[#B53D3D]" : "text-[#2d5738]"}`}>
+            {overdueInvoicesCount === 0
+              ? "0 overdue invoices. All accounts clean."
+              : `${overdueInvoicesCount} overdue invoice${overdueInvoicesCount > 1 ? "s" : ""} needing follow-up`}
+          </p>
+        </div>
+
+        {/* Card 3: Avg Payment Delay */}
+        <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-1">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#6B665F]">
+            Avg Payment Cycle
+          </span>
+          <div className="text-4xl font-extrabold tracking-tight text-[#1a1c1a]">
+            {avgDays} <span className="text-2xl font-bold text-[#6B665F]">days</span>
+          </div>
+          <p className="text-xs text-[#6B665F] font-semibold pt-1">
+            {safeBuyers.length === 0
+              ? "No buyers registered yet"
+              : avgDays > 45
+              ? "Industry benchmark: 30-45 days"
+              : "Within healthy payment terms"}
+          </p>
+        </div>
+      </div>
+
+      {/* What Needs Your Attention Section */}
+      <div className="space-y-4">
         <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => setActiveView("payment-analysis")}
-            className="px-3.5 py-2 rounded-xl bg-[#f2ece4] hover:bg-[#e6e0d6] border border-[#d8d0c8] text-xs font-bold text-[#3a302a] transition-all flex items-center gap-1.5"
-          >
-            <span className="material-symbols-outlined text-[16px] text-[#c2652a]">analytics</span>
-            <span>Analyze Payment Terms</span>
-          </button>
-
-          <button
-            onClick={() => setActiveView("negotiation")}
-            className="px-4 py-2 rounded-xl bg-[#c2652a] hover:bg-[#a8521d] text-white text-xs font-bold shadow-sm shadow-[#c2652a]/25 transition-all flex items-center gap-1.5"
-          >
-            <span className="material-symbols-outlined text-[16px]">smart_toy</span>
-            <span>Open Negotiation Copilot</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Top 4 KPI Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Trapped Capital */}
-        <div className="p-5 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs hover:border-[#c2652a]/40 transition-all">
-          <div className="flex items-center justify-between text-[#78706a] mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Trapped Capital</span>
-            <div className="w-8 h-8 rounded-lg bg-[#fbe8d8] text-[#c2652a] flex items-center justify-center">
-              <span className="material-symbols-outlined text-[18px]">lock</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-['EB_Garamond',serif] text-3xl font-bold text-[#3a302a]">
-              ${(effectiveMetrics?.trappedCapital || 1240000).toLocaleString()}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-2 text-xs">
-            <span className="text-emerald-700 font-bold flex items-center">
-              <span className="material-symbols-outlined text-[14px]">trending_down</span>
-              -14.2%
-            </span>
-            <span className="text-[#78706a]">vs last quarter</span>
-          </div>
+          <h2 className="text-sm font-bold tracking-wider uppercase text-[#1a1c1a]">
+            WHAT NEEDS YOUR ATTENTION
+          </h2>
+          <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+            displayAttention.length > 0 ? "bg-[#ffdbcf] text-[#84340e]" : "bg-[#edf7ee] text-[#2d5738]"
+          }`}>
+            {displayAttention.length} {displayAttention.length === 1 ? "item" : "items"}
+          </span>
         </div>
 
-        {/* Card 2: Average Payment Delay */}
-        <div className="p-5 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs hover:border-[#c2652a]/40 transition-all">
-          <div className="flex items-center justify-between text-[#78706a] mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Average Payment Term</span>
-            <div className="w-8 h-8 rounded-lg bg-[#eae2da] text-[#78706a] flex items-center justify-center">
-              <span className="material-symbols-outlined text-[18px]">schedule</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-['EB_Garamond',serif] text-3xl font-bold text-[#3a302a]">
-              {effectiveMetrics?.avgPaymentDays || 42} <span className="text-lg font-normal text-[#78706a]">Days</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-2 text-xs">
-            <span className="text-[#c2652a] font-semibold">Target: 28 Days</span>
-            <span className="text-[#9a9088]">|</span>
-            <span className="text-[#78706a]">+14d gap</span>
-          </div>
-        </div>
-
-        {/* Card 3: Overdue Receivables */}
-        <div className="p-5 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs hover:border-[#c2652a]/40 transition-all">
-          <div className="flex items-center justify-between text-[#78706a] mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Overdue Receivables</span>
-            <div className="w-8 h-8 rounded-lg bg-[#fce0e0] text-[#8c3c3c] flex items-center justify-center">
-              <span className="material-symbols-outlined text-[18px]">warning</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-['EB_Garamond',serif] text-3xl font-bold text-[#8c3c3c]">
-              ${(effectiveMetrics?.overdueReceivables || 450000).toLocaleString()}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-2 text-xs">
-            <span className="text-[#8c3c3c] font-bold">
-              {overdueInvoices.length} invoices overdue
-            </span>
-            <span className="text-[#78706a]">• High alert</span>
-          </div>
-        </div>
-
-        {/* Card 4: Negotiation Win Rate */}
-        <div className="p-5 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs hover:border-[#c2652a]/40 transition-all">
-          <div className="flex items-center justify-between text-[#78706a] mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Negotiation Success</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <span className="material-symbols-outlined text-[18px]">verified</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-['EB_Garamond',serif] text-3xl font-bold text-[#3a302a]">
-              {effectiveMetrics?.negotiationSuccessRate || 78}%
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-2 text-xs">
-            <span className="text-emerald-700 font-bold">
-              {effectiveMetrics?.termsImprovedCount || 34} contracts
-            </span>
-            <span className="text-[#78706a]">improved</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid: Chart & Priority Actions (2 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: 90-Day Liquidity Curve */}
-        <div className="lg:col-span-2 p-6 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-['EB_Garamond',serif] text-xl font-bold text-[#3a302a]">
-                  90-Day Cash Flow Liquidity Curve
-                </span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#fbe8d8] text-[#c2652a]">
-                  +$1.05M Projected
-                </span>
+        {safeBuyers.length === 0 ? (
+          /* Clean Zero State Banner for New User */
+          <div className="p-8 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left">
+            <div className="space-y-2 max-w-xl">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#edf7ee] text-[#2d5738] text-xs font-bold">
+                <CheckCircle className="w-3.5 h-3.5" />
+                <span>Zero pending alerts & risks</span>
               </div>
-              <p className="text-xs text-[#605850] mt-0.5">
-                Comparing current terms baseline vs AI-optimized term restructuring.
+              <h3 className="text-base font-bold text-[#1a1c1a]">
+                Welcome to your clean workspace!
+              </h3>
+              <p className="text-xs text-[#6B665F] leading-relaxed">
+                All records are currently at zero. Add your first buyer account or create an invoice to start tracking settlement schedules, analyzing payment terms, and generating AI proposals.
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-[#faf5ee] rounded-xl border border-[#d8d0c8]/60">
-              {(["30D", "90D", "1Y"] as const).map((tf) => (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <SecondaryButton size="sm" onClick={() => setActiveView("invoices")}>
+                Create Invoice
+              </SecondaryButton>
+              <PrimaryButton size="sm" onClick={() => setActiveView("buyers")}>
+                Add Buyer
+              </PrimaryButton>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {displayAttention.map((buyer) => {
+              const isAttention = buyer.risk_level === "high" || (buyer.average_payment_days || 0) > 45;
+              const statusTag = isAttention
+                ? `${buyer.average_payment_days || 60}d Cycle`
+                : buyer.risk_level === "low"
+                ? "Pays Early"
+                : "Standard Terms";
+
+              return (
+                <div
+                  key={buyer.id}
+                  className="p-5 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col justify-between space-y-4 hover:border-[#84340e]/40 transition-colors"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="w-8 h-8 rounded-lg bg-[#f4f3f1] border border-[#E5E1D8] flex items-center justify-center font-bold text-xs text-[#1a1c1a]">
+                        {buyer.name.slice(0, 1).toUpperCase()}
+                      </div>
+                      <StatusBadge status={statusTag} />
+                    </div>
+
+                    <div>
+                      <h3 className="text-sm font-bold text-[#1a1c1a]">{buyer.name}</h3>
+                      <p className="text-xs text-[#6B665F] mt-1 leading-relaxed">
+                        {isAttention
+                          ? `Payment terms (${buyer.current_payment_terms || "Net 60"}) average ${buyer.average_payment_days || 60} days. Review terms.`
+                          : `Account operating normally on ${buyer.current_payment_terms || "Net 30"} terms.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <SecondaryButton
+                    size="sm"
+                    onClick={() => {
+                      if (onSelectBuyer) onSelectBuyer(buyer);
+                      if (onSelectBuyerForAnalysis) onSelectBuyerForAnalysis(buyer);
+                      setActiveView("payment-analysis");
+                    }}
+                    className="w-full"
+                  >
+                    {isAttention ? "Review Terms" : "View Account"}
+                  </SecondaryButton>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Main Grid: Chart + Right Widgets */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left 2 Cols: Cash Coming In Chart */}
+        <div className="lg:col-span-2 p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-[#1a1c1a]">Cash coming in</h3>
+              <p className="text-xs text-[#6B665F] mt-0.5">Projected liquidity inflows</p>
+            </div>
+
+            {/* Timeframe Toggle Pills */}
+            <div className="flex items-center p-1 rounded-lg bg-[#f4f3f1] border border-[#E5E1D8]">
+              {(["7D", "30D", "90D"] as const).map((r) => (
                 <button
-                  key={tf}
-                  onClick={() => setSelectedTimeframe(tf)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                    selectedTimeframe === tf
-                      ? "bg-[#c2652a] text-white shadow-2xs"
-                      : "text-[#605850] hover:text-[#3a302a]"
+                  key={r}
+                  onClick={() => setChartRange(r)}
+                  className={`px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                    chartRange === r
+                      ? "bg-white text-[#1a1c1a] shadow-2xs"
+                      : "text-[#6B665F] hover:text-[#1a1c1a]"
                   }`}
                 >
-                  {tf}
+                  {r}
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Interactive SVG Area Chart */}
-          <div className="relative h-64 w-full pt-4">
-            <svg className="w-full h-full overflow-visible" viewBox="0 0 600 200" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="optGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#c2652a" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#c2652a" stopOpacity="0.0" />
-                </linearGradient>
-                <linearGradient id="baseGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#9a9088" stopOpacity="0.15" />
-                  <stop offset="100%" stopColor="#9a9088" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
+          {/* SVG Inflow Wave */}
+          <div className="pt-4 space-y-4">
+            <div className="relative h-48 w-full">
+              {safeInvoices.length === 0 ? (
+                <div className="w-full h-full flex flex-col items-center justify-center border border-dashed border-[#E5E1D8] rounded-xl text-center p-6 space-y-2">
+                  <Calendar className="w-8 h-8 text-[#6B665F]" />
+                  <p className="text-xs font-semibold text-[#1a1c1a]">No scheduled cash inflows yet</p>
+                  <p className="text-[11px] text-[#6B665F] max-w-sm">
+                    Create invoices or import settlement schedules to see liquidity projection curves.
+                  </p>
+                </div>
+              ) : (
+                <svg
+                  viewBox="0 0 500 160"
+                  className="w-full h-full overflow-visible"
+                  preserveAspectRatio="none"
+                >
+                  <defs>
+                    <linearGradient id="terracottaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#84340e" stopOpacity="0.25" />
+                      <stop offset="100%" stopColor="#84340e" stopOpacity="0.01" />
+                    </linearGradient>
+                  </defs>
 
-              {/* Grid Lines */}
-              <line x1="0" y1="40" x2="600" y2="40" stroke="#ece6dc" strokeDasharray="3 3" />
-              <line x1="0" y1="90" x2="600" y2="90" stroke="#ece6dc" strokeDasharray="3 3" />
-              <line x1="0" y1="140" x2="600" y2="140" stroke="#ece6dc" strokeDasharray="3 3" />
-              <line x1="0" y1="190" x2="600" y2="190" stroke="#d8d0c8" />
+                  {/* Grid guidelines */}
+                  <line x1="0" y1="40" x2="500" y2="40" stroke="#f4f3f1" strokeWidth="1" />
+                  <line x1="0" y1="90" x2="500" y2="90" stroke="#f4f3f1" strokeWidth="1" />
+                  <line x1="0" y1="140" x2="500" y2="140" stroke="#f4f3f1" strokeWidth="1" />
 
-              {/* Baseline Area (Current Terms) */}
-              <path
-                d="M 0 160 Q 150 140 300 110 T 600 70 L 600 190 L 0 190 Z"
-                fill="url(#baseGrad)"
-              />
-              <path
-                d="M 0 160 Q 150 140 300 110 T 600 70"
-                fill="none"
-                stroke="#9a9088"
-                strokeWidth="2.5"
-                strokeDasharray="4 4"
-              />
+                  {/* Gradient area */}
+                  <path
+                    d="M 0,140 Q 120,135 200,105 T 350,110 T 500,70 L 500,160 L 0,160 Z"
+                    fill="url(#terracottaGrad)"
+                  />
 
-              {/* Optimized Area (AI Restructured Terms) */}
-              <path
-                d="M 0 150 Q 150 90 300 50 T 600 15 L 600 190 L 0 190 Z"
-                fill="url(#optGrad)"
-              />
-              <path
-                d="M 0 150 Q 150 90 300 50 T 600 15"
-                fill="none"
-                stroke="#c2652a"
-                strokeWidth="3.5"
-              />
+                  {/* Line stroke */}
+                  <path
+                    d="M 0,140 Q 120,135 200,105 T 350,110 T 500,70"
+                    fill="none"
+                    stroke="#84340e"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
 
-              {/* Highlight Point at 90 Days */}
-              <circle cx="600" cy="15" r="5" fill="#c2652a" stroke="#ffffff" strokeWidth="2" />
-              <circle cx="300" cy="50" r="4" fill="#c2652a" />
-            </svg>
+                  {/* Markers */}
+                  <circle cx="200" cy="105" r="4" fill="#84340e" />
+                  <circle cx="500" cy="70" r="4" fill="#84340e" />
+                </svg>
+              )}
+            </div>
 
             {/* X-Axis Labels */}
-            <div className="flex justify-between text-[11px] font-semibold text-[#78706a] mt-2">
-              <span>Today ($250k)</span>
-              <span>Day 15 ($520k)</span>
-              <span>Day 30 ($980k)</span>
-              <span>Day 60 ($1.65M)</span>
-              <span className="text-[#c2652a] font-bold">Day 90 ($2.40M)</span>
-            </div>
-          </div>
-
-          {/* Chart Legend */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#d8d0c8]/50 text-xs">
-            <div className="flex items-center gap-5">
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-1 bg-[#c2652a] rounded-full"></span>
-                <span className="font-semibold text-[#3a302a]">AI Optimized Inflow (Net 15 + Adv)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-1 bg-[#9a9088] rounded-full border-t border-dashed border-white"></span>
-                <span className="text-[#78706a]">Historical Baseline (Net 60)</span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setActiveView("cash-flow")}
-              className="text-xs font-bold text-[#c2652a] hover:underline flex items-center gap-1"
-            >
-              <span>Explore Scenario Simulator</span>
-              <span className="material-symbols-outlined text-[14px]">chevron_right</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Right 1 Col: AI Copilot Recommendations */}
-        <div className="p-6 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs flex flex-col justify-between space-y-4">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-[#d8d0c8]/50">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#fbe8d8] text-[#c2652a] flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-                </div>
-                <span className="font-['EB_Garamond',serif] font-bold text-lg text-[#3a302a]">
-                  Copilot Feed
-                </span>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f2ece4] text-[#605850]">
-                {safeInsights.length} Active
-              </span>
-            </div>
-
-            <div className="space-y-3 mt-3">
-              {safeInsights.slice(0, 3).map((ins) => (
-                <div
-                  key={ins.id}
-                  className="p-3 rounded-xl bg-[#faf5ee] border border-[#d8d0c8]/60 hover:border-[#c2652a]/50 transition-all group"
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-xs text-[#3a302a]">{ins.title}</span>
-                    <span
-                      className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded ${
-                        ins.severity === "high"
-                          ? "bg-red-100 text-red-700"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {ins.severity}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#605850] leading-relaxed mb-2">
-                    {ins.explanation}
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-[#78706a] font-mono">
-                      {ins.supporting_metrics.split("|")[0]}
-                    </span>
-                    <button
-                      onClick={() => {
-                        const targetBuyer = safeBuyers.find((b) => b.id === ins.buyer_id) || safeBuyers[0];
-                        if (ins.action_type === "negotiate" && targetBuyer) {
-                          onStartNegotiation(targetBuyer);
-                        } else if (ins.action_type === "review_invoices") {
-                          setActiveView("invoices");
-                        } else {
-                          setActiveView("ai-insights");
-                        }
-                      }}
-                      className="text-[11px] font-bold text-[#c2652a] group-hover:underline flex items-center gap-1"
-                    >
-                      <span>{ins.action_label}</span>
-                      <span className="material-symbols-outlined text-[12px]">arrow_forward</span>
-                    </button>
-                  </div>
-                </div>
+            <div className="flex items-center justify-between text-xs text-[#6B665F] font-semibold px-1">
+              {chartPoints.map((p, i) => (
+                <span key={i}>{p.label}</span>
               ))}
             </div>
           </div>
-
-          <button
-            onClick={() => setActiveView("ai-insights")}
-            className="w-full py-2 rounded-xl bg-[#f2ece4] hover:bg-[#e6e0d6] text-xs font-bold text-[#3a302a] transition-colors text-center"
-          >
-            View All AI Insights ({safeInsights.length})
-          </button>
-        </div>
-      </div>
-
-      {/* Priority Buyer Action Cards */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <span className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-              High-Exposure Buyers Requiring Term Action
-            </span>
-            <span className="text-xs text-[#78706a]">
-              (Top accounts driving working capital drag)
-            </span>
-          </div>
-          <button
-            onClick={() => setActiveView("buyers")}
-            className="text-xs font-bold text-[#c2652a] hover:underline"
-          >
-            View All {safeBuyers.length} Enterprise Buyers →
-          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {safeBuyers.slice(0, 3).map((buyer) => (
-            <div
-              key={buyer.id}
-              className="p-5 rounded-2xl bg-white border border-[#d8d0c8]/80 shadow-xs flex flex-col justify-between space-y-4 hover:border-[#c2652a] transition-all"
-            >
-              <div>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-bold text-sm text-[#3a302a]">{buyer.name}</h3>
-                    <p className="text-xs text-[#78706a]">{buyer.industry}</p>
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                      buyer.risk_level === "low"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : buyer.risk_level === "medium"
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-red-100 text-red-800"
-                    }`}
-                  >
-                    {buyer.risk_level} risk
-                  </span>
-                </div>
+        {/* Right 1 Col: Health + Top Buyers */}
+        <div className="space-y-4">
+          {/* Payment Health Card */}
+          <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1a1c1a]">Payment Health</span>
+              <StatusBadge status={safeBuyers.length === 0 ? "Ready" : avgDays <= 35 ? "Good" : "Needs Attention"} />
+            </div>
 
-                <div className="grid grid-cols-2 gap-2 mt-4 p-3 rounded-xl bg-[#faf5ee] border border-[#d8d0c8]/50 text-xs">
-                  <div>
-                    <span className="text-[#78706a] text-[10px] block">Current Terms</span>
-                    <span className="font-bold text-[#3a302a]">{buyer.current_payment_terms}</span>
-                  </div>
-                  <div>
-                    <span className="text-[#78706a] text-[10px] block">Avg Days to Pay</span>
-                    <span className={`font-bold ${buyer.average_payment_days > 50 ? "text-red-700" : "text-[#3a302a]"}`}>
-                      {buyer.average_payment_days} Days
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[#78706a] text-[10px] block">Annual Volume</span>
-                    <span className="font-bold text-[#3a302a]">${(buyer.annual_transaction_value).toLocaleString()}</span>
-                  </div>
-                  <div>
-                    <span className="text-[#78706a] text-[10px] block">Late Rate</span>
-                    <span className="font-bold text-[#3a302a]">{buyer.late_payment_rate}%</span>
-                  </div>
-                </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#6B665F]">Current: <strong className="text-[#1a1c1a]">{avgDays} days</strong></span>
+                <span className="text-[#6B665F]">Target: <strong className="text-[#1a1c1a]">30 days</strong></span>
               </div>
 
-              <div className="flex items-center gap-2 pt-2 border-t border-[#d8d0c8]/40">
-                <button
-                  onClick={() => handleAnalyze(buyer)}
-                  className="flex-1 py-1.5 px-2.5 rounded-lg border border-[#d8d0c8] bg-white hover:bg-[#f6f0e8] text-xs font-bold text-[#3a302a] transition-colors"
-                >
-                  Analyze Terms
-                </button>
-                <button
-                  onClick={() => onStartNegotiation(buyer)}
-                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#c2652a] hover:bg-[#a8521d] text-white text-xs font-bold transition-all shadow-2xs"
-                >
-                  Negotiate
-                </button>
+              {/* Progress track */}
+              <div className="w-full h-2.5 rounded-full bg-[#f4f3f1] overflow-hidden border border-[#E5E1D8]">
+                <div
+                  className={`h-full rounded-full ${safeBuyers.length === 0 ? "bg-[#6B665F]" : avgDays <= 35 ? "bg-[#2d5738]" : "bg-[#84340e]"}`}
+                  style={{ width: safeBuyers.length === 0 ? "0%" : `${Math.min(100, Math.max(10, Math.round((30 / (avgDays || 30)) * 100)))}%` }}
+                />
               </div>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Recent Invoices Table */}
-      <div className="p-6 rounded-2xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="font-['EB_Garamond',serif] text-xl font-bold text-[#3a302a]">
-              Active Receivables & Settlement Tracker
-            </h2>
-            <p className="text-xs text-[#605850]">
-              Showing pending, due soon, and overdue commercial invoices.
+            <p className="text-xs text-[#6B665F] leading-relaxed">
+              {safeBuyers.length === 0
+                ? "No buyer records to analyze. Add accounts to establish your DSO baseline."
+                : avgDays <= 30
+                ? "Outstanding payment cycles meet or beat your target DSO benchmark."
+                : `You are ${Math.max(0, avgDays - 30)} days off your ideal DSO target. Focus on accounts with extended terms.`}
             </p>
           </div>
 
-          <button
-            onClick={() => setActiveView("invoices")}
-            className="text-xs font-bold text-[#c2652a] hover:underline"
-          >
-            Manage All Invoices →
-          </button>
-        </div>
+          {/* Top Buyers Card */}
+          <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1a1c1a]">Top Buyers</span>
+              <button
+                onClick={() => setActiveView("buyers")}
+                className="text-xs text-[#84340e] hover:underline font-semibold cursor-pointer"
+              >
+                {safeBuyers.length === 0 ? "+ Add Buyer" : "View all"}
+              </button>
+            </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#d8d0c8] text-[#78706a] uppercase text-[10px] tracking-wider">
-                <th className="py-2.5 font-bold">Invoice #</th>
-                <th className="py-2.5 font-bold">Buyer</th>
-                <th className="py-2.5 font-bold">Amount</th>
-                <th className="py-2.5 font-bold">Terms</th>
-                <th className="py-2.5 font-bold">Due Date</th>
-                <th className="py-2.5 font-bold">Status</th>
-                <th className="py-2.5 font-bold text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#ece6dc]">
-              {safeInvoices.slice(0, 6).map((inv) => (
-                <tr key={inv.id} className="hover:bg-[#faf5ee]/70 transition-colors">
-                  <td className="py-3 font-mono font-semibold text-[#3a302a]">
-                    {inv.invoice_number}
-                  </td>
-                  <td className="py-3 font-medium text-[#3a302a]">
-                    {inv.buyer_name}
-                  </td>
-                  <td className="py-3 font-bold text-[#3a302a]">
-                    ${inv.amount.toLocaleString()}
-                  </td>
-                  <td className="py-3 text-[#605850]">{inv.payment_terms}</td>
-                  <td className="py-3 text-[#605850]">{inv.due_date}</td>
-                  <td className="py-3">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        inv.status === "Paid"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : inv.status === "Overdue"
-                          ? "bg-red-100 text-red-800"
-                          : inv.status === "Due Soon"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-blue-100 text-blue-800"
-                      }`}
-                    >
-                      {inv.status}
-                      {inv.overdue_days > 0 ? ` (${inv.overdue_days}d late)` : ""}
-                    </span>
-                  </td>
-                  <td className="py-3 text-right">
-                    {inv.status !== "Paid" ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={() => onMarkInvoicePaid(inv.id)}
-                          className="px-2.5 py-1 rounded bg-[#f2ece4] hover:bg-[#e6e0d6] text-[#3a302a] text-[11px] font-bold transition-colors"
-                          title="Mark Invoice as Paid"
-                        >
-                          Mark Paid
-                        </button>
-                        <button
-                          onClick={() => {
-                            const b = safeBuyers.find((x) => x.id === inv.buyer_id) || safeBuyers[0];
-                            if (b) onStartNegotiation(b);
-                          }}
-                          className="px-2.5 py-1 rounded bg-[#fbe8d8] hover:bg-[#f0a878]/50 text-[#c2652a] text-[11px] font-bold transition-colors"
-                          title="Negotiate Terms with Buyer"
-                        >
-                          Negotiate
-                        </button>
+            <div className="space-y-2.5">
+              {safeBuyers.length === 0 ? (
+                <div className="p-4 text-center text-xs text-[#6B665F] bg-[#faf9f6] rounded-xl border border-[#E5E1D8]">
+                  No buyers registered yet.
+                </div>
+              ) : (
+                safeBuyers.slice(0, 3).map((b) => (
+                  <div
+                    key={b.id}
+                    onClick={() => {
+                      if (onSelectBuyer) onSelectBuyer(b);
+                      setActiveView("buyers");
+                    }}
+                    className="flex items-center justify-between p-2 rounded-xl hover:bg-[#f4f3f1] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-7 h-7 rounded-lg bg-[#faf9f6] border border-[#E5E1D8] flex items-center justify-center font-bold text-[11px] text-[#1a1c1a]">
+                        {b.name.slice(0, 2).toUpperCase()}
                       </div>
-                    ) : (
-                      <span className="text-[11px] text-emerald-700 font-semibold flex items-center justify-end gap-1">
-                        <span className="material-symbols-outlined text-[14px]">check</span>
-                        Settled
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      <span className="text-xs font-bold text-[#1a1c1a]">{b.name}</span>
+                    </div>
+                    <span className="text-xs font-semibold text-[#6B665F]">
+                      {b.annual_transaction_value ? formatCurrencyINR(b.annual_transaction_value) : "₹0"}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

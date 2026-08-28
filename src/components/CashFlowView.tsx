@@ -1,5 +1,17 @@
 import React, { useState } from "react";
-import { CashFlowForecast, Buyer } from "../types";
+import {
+  TrendingUp,
+  ArrowRight,
+  Sparkles,
+  Sliders,
+  CheckCircle,
+  AlertTriangle,
+  Clock,
+  ChevronDown,
+  ChevronUp
+} from "lucide-react";
+import { Buyer } from "../types";
+import { PrimaryButton, SecondaryButton, StatusBadge } from "./ui/DesignSystem";
 
 interface CashFlowViewProps {
   buyers: Buyer[];
@@ -8,247 +20,396 @@ interface CashFlowViewProps {
 }
 
 export const CashFlowView: React.FC<CashFlowViewProps> = ({
-  buyers,
+  buyers = [],
   onStartNegotiation,
   setActiveView,
 }) => {
   const [timeframe, setTimeframe] = useState<"30D" | "90D" | "1Y">("90D");
-  const [simShiftTopBuyers, setSimShiftTopBuyers] = useState(true);
-  const [simDiscountAdoption, setSimDiscountAdoption] = useState(40); // 40% adoption of 2/10 discount
+  const [showScenarios, setShowScenarios] = useState(false);
+  const [net15Count, setNet15Count] = useState(3);
+  const [earlyPayAdoption, setEarlyPayAdoption] = useState(40);
 
-  // Simulation calculations
-  const baseInflow = timeframe === "30D" ? 650000 : timeframe === "90D" ? 2400000 : 8500000;
-  const trappedCapital = 1240000;
-  const simulatedGain = simShiftTopBuyers ? Math.round(trappedCapital * 0.45 + (simDiscountAdoption / 100) * 280000) : 0;
-  const optimizedInflow = baseInflow + simulatedGain;
+  const safeBuyers = Array.isArray(buyers) ? buyers : [];
+  const acmeBuyer = safeBuyers.find((b) => b.name.toLowerCase().includes("acme")) || safeBuyers[0];
+
+  // Dynamic values based on timeframe
+  const timeframeData = {
+    "30D": {
+      inflow30: safeBuyers.length === 0 ? "₹0" : "₹18.4L",
+      inflow90: safeBuyers.length === 0 ? "₹0" : "₹42.7L",
+      improvement: safeBuyers.length === 0 ? "₹0" : "+₹2.4L",
+      baselineVal: safeBuyers.length === 0 ? 0 : 18.4,
+      optimizedVal: safeBuyers.length === 0 ? 0 : 20.8,
+      labels: ["Day 0", "Day 10", "Day 20", "Day 30"],
+    },
+    "90D": {
+      inflow30: safeBuyers.length === 0 ? "₹0" : "₹18.4L",
+      inflow90: safeBuyers.length === 0 ? "₹0" : "₹42.7L",
+      improvement: safeBuyers.length === 0 ? "₹0" : "+₹6.2L",
+      baselineVal: safeBuyers.length === 0 ? 0 : 42.7,
+      optimizedVal: safeBuyers.length === 0 ? 0 : 48.9,
+      labels: ["Month 1", "Month 2", "Month 3"],
+    },
+    "1Y": {
+      inflow30: safeBuyers.length === 0 ? "₹0" : "₹18.4L",
+      inflow90: safeBuyers.length === 0 ? "₹0" : "₹42.7L",
+      improvement: safeBuyers.length === 0 ? "₹0" : "+₹18.5L",
+      baselineVal: safeBuyers.length === 0 ? 0 : 154.2,
+      optimizedVal: safeBuyers.length === 0 ? 0 : 172.7,
+      labels: ["Q1", "Q2", "Q3", "Q4"],
+    },
+  }[timeframe];
+
+  // Scenario calculations
+  const workingCapitalGain = safeBuyers.length === 0 ? "0.0" : (net15Count * 1.4 + (earlyPayAdoption / 100) * 2.0).toFixed(1);
+  const dsoReduction = safeBuyers.length === 0 ? 0 : Math.round(net15Count * 3.5 + (earlyPayAdoption / 100) * 4);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#d8d0c8]/60 pb-4">
+    <div className="max-w-7xl mx-auto space-y-8 pb-16">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider uppercase text-[#c2652a]">
-              Liquidity & Runway Intelligence
-            </span>
-            <span className="text-xs text-[#9a9088]">•</span>
-            <span className="text-xs text-[#78706a]">Cash Conversion Optimization</span>
-          </div>
-          <h1 className="font-['EB_Garamond',serif] text-3xl sm:text-4xl font-bold text-[#3a302a] tracking-tight mt-0.5">
-            Cash Flow Command & Simulator
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a1c1a] tracking-tight">
+            Your future cash position
           </h1>
+          <p className="text-xs sm:text-sm text-[#6B665F] mt-1">
+            A forward-looking view of your liquidity based on projected payments and active terms.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-white p-1 rounded-2xl border border-[#d8d0c8] shadow-2xs">
+        {/* Timeframe Selector Pills */}
+        <div className="flex items-center p-1 rounded-lg bg-white border border-[#E5E1D8] self-start sm:self-auto shadow-2xs">
           {(["30D", "90D", "1Y"] as const).map((tf) => (
             <button
               key={tf}
               onClick={() => setTimeframe(tf)}
-              className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
                 timeframe === tf
-                  ? "bg-[#c2652a] text-white shadow-2xs"
-                  : "text-[#605850] hover:text-[#3a302a]"
+                  ? "bg-[#1a1c1a] text-white"
+                  : "text-[#6B665F] hover:text-[#1a1c1a]"
               }`}
             >
-              {tf} Forecast
+              {tf}
             </button>
           ))}
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs">
-          <span className="text-[10px] uppercase font-bold text-[#78706a]">Projected Cash Inflow ({timeframe})</span>
-          <div className="font-['EB_Garamond',serif] text-3xl font-bold text-[#3a302a] mt-1">
-            ${optimizedInflow.toLocaleString()}
+      {/* Top 3 Metric Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Next 30 Days */}
+        <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-1">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#6B665F]">
+            Next 30 Days
+          </span>
+          <div className="text-3xl sm:text-4xl font-extrabold text-[#1a1c1a]">
+            {timeframeData.inflow30}
           </div>
-          <div className="text-xs text-emerald-700 font-bold mt-1 flex items-center gap-1">
-            <span className="material-symbols-outlined text-[14px]">arrow_upward</span>
-            +${simulatedGain.toLocaleString()} unlocked with restructured terms
+          <p className="text-xs text-[#2d5738] font-semibold pt-1">
+            ↗ +2.4% vs last period
+          </p>
+        </div>
+
+        {/* Next 90 Days */}
+        <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-1">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#6B665F]">
+            Next 90 Days
+          </span>
+          <div className="text-3xl sm:text-4xl font-extrabold text-[#1a1c1a]">
+            {timeframeData.inflow90}
+          </div>
+          <p className="text-xs text-[#2d5738] font-semibold pt-1">
+            ↗ +5.1% vs last period
+          </p>
+        </div>
+
+        {/* Potential Improvement (Terracotta Card) */}
+        <div className="p-6 rounded-2xl bg-[#84340e] text-white border border-[#84340e] space-y-1 shadow-sm">
+          <span className="text-xs font-bold tracking-wider uppercase text-[#ffdbcf]">
+            Potential Improvement
+          </span>
+          <div className="text-3xl sm:text-4xl font-extrabold text-white">
+            {timeframeData.improvement}
+          </div>
+          <p className="text-xs text-[#ffdbcf] font-medium pt-1">
+            Based on optimal renegotiations
+          </p>
+        </div>
+      </div>
+
+      {/* What Could Improve Your Cash Flow Section */}
+      <div className="space-y-4">
+        <h2 className="text-sm font-bold tracking-wider uppercase text-[#1a1c1a]">
+          WHAT COULD IMPROVE YOUR CASH FLOW?
+        </h2>
+
+        {safeBuyers.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-white border border-[#E5E1D8] text-center space-y-3">
+            <CheckCircle className="w-8 h-8 text-[#2d5738] mx-auto" />
+            <h3 className="text-sm font-bold text-[#1a1c1a]">All accounts are clean with zero overdue balances</h3>
+            <p className="text-xs text-[#6B665F] max-w-md mx-auto">
+              Add your enterprise buyers and invoices to start modeling early payment discount scenarios and liquidity gains.
+            </p>
+            <PrimaryButton size="sm" onClick={() => setActiveView("buyers")}>
+              Add First Buyer
+            </PrimaryButton>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Action 1: Renegotiate Acme Corp */}
+            <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col justify-between space-y-4 hover:border-[#84340e]/40 transition-colors">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#1a1c1a]">Renegotiate {acmeBuyer?.name || "Buyer"}</h3>
+                  <span className="text-xs font-extrabold text-[#84340e]">+₹2.1L</span>
+                </div>
+                <p className="text-xs text-[#6B665F] leading-relaxed">
+                  Move from {acmeBuyer?.current_payment_terms || "Net 60"} to Net 30 with 30% advance on order.
+                </p>
+              </div>
+
+              <SecondaryButton
+                size="sm"
+                onClick={() => {
+                  if (acmeBuyer) onStartNegotiation(acmeBuyer);
+                  setActiveView("negotiation");
+                }}
+                className="w-full"
+              >
+                Review Terms
+              </SecondaryButton>
+            </div>
+
+            {/* Action 2: Offer Early Pay Discount */}
+            <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col justify-between space-y-4 hover:border-[#84340e]/40 transition-colors">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#1a1c1a]">Offer Early Pay Discount</h3>
+                  <span className="text-xs font-extrabold text-[#2d5738]">+₹1.8L</span>
+                </div>
+                <p className="text-xs text-[#6B665F] leading-relaxed">
+                  Offer 2% Net 10 terms for faster payment release.
+                </p>
+              </div>
+
+              <SecondaryButton
+                size="sm"
+                onClick={() => setActiveView("trade-credit")}
+                className="w-full"
+              >
+                Offer Discount
+              </SecondaryButton>
+            </div>
+
+            {/* Action 3: Follow up on Overdue */}
+            <div className="p-5 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col justify-between space-y-4 hover:border-[#84340e]/40 transition-colors">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#1a1c1a]">Follow up on Overdue</h3>
+                  <span className="text-xs font-extrabold text-[#B53D3D]">+₹0.9L</span>
+                </div>
+                <p className="text-xs text-[#6B665F] leading-relaxed">
+                  Track overdue invoices across customer accounts.
+                </p>
+              </div>
+
+              <SecondaryButton
+                size="sm"
+                onClick={() => setActiveView("invoices")}
+                className="w-full"
+              >
+                View Invoices
+              </SecondaryButton>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Projection Chart & Trapped Capital Breakdown */}
+      <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-[#1a1c1a]">
+              Liquidity Curve: Baseline vs Optimized
+            </h3>
+            <p className="text-xs text-[#6B665F] mt-0.5">
+              Comparing current payment terms against AI-recommended restructured terms.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs font-semibold">
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full bg-[#E5E1D8]" />
+              <span className="text-[#6B665F]">Current Terms</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full bg-[#84340e]" />
+              <span className="text-[#84340e] font-bold">Optimized Terms</span>
+            </div>
           </div>
         </div>
 
-        <div className="p-5 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs">
-          <span className="text-[10px] uppercase font-bold text-[#c2652a]">Trapped Working Capital</span>
-          <div className="font-['EB_Garamond',serif] text-3xl font-bold text-[#c2652a] mt-1">
-            ${trappedCapital.toLocaleString()}
-          </div>
-          <div className="text-xs text-[#78706a] mt-1">
-            Locked in Net 60+ terms across 7 enterprise accounts
-          </div>
-        </div>
+        {/* Dynamic SVG Comparison Chart */}
+        <div className="pt-4 space-y-4">
+          <div className="relative h-56 w-full">
+            <svg
+              viewBox="0 0 600 180"
+              className="w-full h-full overflow-visible"
+              preserveAspectRatio="none"
+            >
+              <defs>
+                <linearGradient id="optGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#84340e" stopOpacity="0.2" />
+                  <stop offset="100%" stopColor="#84340e" stopOpacity="0.0" />
+                </linearGradient>
+              </defs>
 
-        <div className="p-5 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs">
-          <span className="text-[10px] uppercase font-bold text-[#78706a]">Average Cash Conversion Days (DSO)</span>
-          <div className="font-['EB_Garamond',serif] text-3xl font-bold text-[#3a302a] mt-1">
-            42 <span className="text-base font-normal text-[#78706a]">Days</span>
+              {/* Grid guidelines */}
+              <line x1="0" y1="40" x2="600" y2="40" stroke="#f4f3f1" strokeWidth="1" />
+              <line x1="0" y1="100" x2="600" y2="100" stroke="#f4f3f1" strokeWidth="1" />
+              <line x1="0" y1="160" x2="600" y2="160" stroke="#f4f3f1" strokeWidth="1" />
+
+              {/* Current baseline path (dashed gray) */}
+              <path
+                d="M 0,160 Q 200,140 400,120 T 600,95"
+                fill="none"
+                stroke="#c2bcaf"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+              />
+
+              {/* Optimized area & stroke */}
+              <path
+                d="M 0,160 Q 200,110 400,70 T 600,35 L 600,180 L 0,180 Z"
+                fill="url(#optGrad)"
+              />
+              <path
+                d="M 0,160 Q 200,110 400,70 T 600,35"
+                fill="none"
+                stroke="#84340e"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+              />
+
+              {/* Points */}
+              <circle cx="600" cy="95" r="4" fill="#6B665F" />
+              <circle cx="600" cy="35" r="5" fill="#84340e" />
+            </svg>
           </div>
-          <div className="text-xs text-emerald-700 font-semibold mt-1">
-            Potential reduction to 24 days (-18d)
+
+          <div className="flex items-center justify-between text-xs text-[#6B665F] font-semibold px-1">
+            {timeframeData.labels.map((lbl, idx) => (
+              <span key={idx}>{lbl}</span>
+            ))}
           </div>
         </div>
       </div>
 
-      {/* Main Grid: Visual Curve (8 Cols) + Interactive Simulator (4 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Visual Liquidity Curve (8 Cols) */}
-        <div className="lg:col-span-8 p-6 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-                Inflow Acceleration Curve
-              </h2>
-              <p className="text-xs text-[#605850]">
-                Comparing status quo receivables against simulated AI payment milestones.
+      {/* Explore Scenarios Expandable Section */}
+      <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] space-y-4">
+        <button
+          onClick={() => setShowScenarios(!showScenarios)}
+          className="w-full flex items-center justify-between cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <Sliders className="w-5 h-5 text-[#84340e]" />
+            <div className="text-left">
+              <h3 className="text-sm font-bold text-[#1a1c1a]">Explore Scenarios</h3>
+              <p className="text-xs text-[#6B665F]">
+                Simulate adjusting terms for top accounts to see instant working capital gains.
               </p>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#fbe8d8] text-[#c2652a]">
-              Scenario: Active
-            </span>
           </div>
+          {showScenarios ? <ChevronUp className="w-5 h-5 text-[#6B665F]" /> : <ChevronDown className="w-5 h-5 text-[#6B665F]" />}
+        </button>
 
-          <div className="h-64 w-full relative pt-6">
-            <svg className="w-full h-full overflow-visible" viewBox="0 0 600 200" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#c2652a" stopOpacity="0.32" />
-                  <stop offset="100%" stopColor="#c2652a" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-
-              {/* Grid Lines */}
-              <line x1="0" y1="40" x2="600" y2="40" stroke="#ece6dc" strokeDasharray="3 3" />
-              <line x1="0" y1="90" x2="600" y2="90" stroke="#ece6dc" strokeDasharray="3 3" />
-              <line x1="0" y1="140" x2="600" y2="140" stroke="#ece6dc" strokeDasharray="3 3" />
-
-              {/* Status Quo Line */}
-              <path
-                d="M 0 160 Q 150 140 300 110 T 600 70"
-                fill="none"
-                stroke="#9a9088"
-                strokeWidth="2.5"
-                strokeDasharray="4 4"
-              />
-
-              {/* Simulated Optimized Inflow Area */}
-              <path
-                d="M 0 140 Q 150 75 300 35 T 600 10 L 600 190 L 0 190 Z"
-                fill="url(#cfGrad)"
-              />
-              <path
-                d="M 0 140 Q 150 75 300 35 T 600 10"
-                fill="none"
-                stroke="#c2652a"
-                strokeWidth="3.5"
-              />
-
-              <circle cx="600" cy="10" r="5" fill="#c2652a" stroke="#fff" strokeWidth="2" />
-              <circle cx="300" cy="35" r="4" fill="#c2652a" />
-            </svg>
-
-            <div className="flex justify-between text-[11px] font-semibold text-[#78706a] mt-2">
-              <span>Day 0</span>
-              <span>Day 15</span>
-              <span>Day 30</span>
-              <span>Day 60</span>
-              <span className="text-[#c2652a] font-bold">Day 90 (${(optimizedInflow / 1000000).toFixed(2)}M)</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-[#d8d0c8]/50 text-xs">
-            <div className="p-3 rounded-2xl bg-[#faf5ee]">
-              <span className="text-[10px] text-[#78706a] block">Status Quo Inflow</span>
-              <span className="font-bold text-[#3a302a]">${baseInflow.toLocaleString()}</span>
-            </div>
-            <div className="p-3 rounded-2xl bg-[#faf5ee]">
-              <span className="text-[10px] text-[#78706a] block">Optimized Inflow</span>
-              <span className="font-bold text-[#c2652a]">${optimizedInflow.toLocaleString()}</span>
-            </div>
-            <div className="p-3 rounded-2xl bg-[#faf5ee]">
-              <span className="text-[10px] text-[#78706a] block">Working Capital Gain</span>
-              <span className="font-bold text-emerald-700">+${simulatedGain.toLocaleString()}</span>
-            </div>
-            <div className="p-3 rounded-2xl bg-[#faf5ee]">
-              <span className="text-[10px] text-[#78706a] block">Days Recovered</span>
-              <span className="font-bold text-emerald-700">+18 Calendar Days</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Interactive Scenario Simulator (4 Cols) */}
-        <div className="lg:col-span-4 p-6 rounded-3xl bg-white border border-[#d8d0c8]/70 shadow-xs space-y-5 flex flex-col justify-between">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 pb-2 border-b border-[#d8d0c8]/50">
-              <div className="w-7 h-7 rounded-lg bg-[#fbe8d8] text-[#c2652a] flex items-center justify-center">
-                <span className="material-symbols-outlined text-[16px]">tune</span>
-              </div>
-              <h3 className="font-['EB_Garamond',serif] text-xl font-bold text-[#3a302a]">
-                Scenario Simulator
-              </h3>
-            </div>
-
-            {/* Toggle 1: Shift Top 3 Buyers */}
-            <div className="p-3.5 rounded-2xl bg-[#faf5ee] border border-[#d8d0c8]/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#3a302a]">
-                  Shift Top 3 Accounts to Net 15
-                </span>
+        {showScenarios && (
+          <div className="pt-4 border-t border-[#E5E1D8] grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in duration-150">
+            {/* Sliders */}
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between text-xs font-bold text-[#1a1c1a] mb-1.5">
+                  <label htmlFor="buyers-slider">Shift Top Buyers to Net 15 / 30% Adv</label>
+                  <span className="text-[#84340e]">{net15Count} buyers</span>
+                </div>
                 <input
-                  type="checkbox"
-                  checked={simShiftTopBuyers}
-                  onChange={(e) => setSimShiftTopBuyers(e.target.checked)}
-                  className="w-4 h-4 accent-[#c2652a] rounded cursor-pointer"
+                  id="buyers-slider"
+                  type="range"
+                  min="0"
+                  max="6"
+                  value={net15Count}
+                  onChange={(e) => setNet15Count(Number(e.target.value))}
+                  className="w-full accent-[#84340e] cursor-pointer"
                 />
               </div>
-              <p className="text-[11px] text-[#605850]">
-                Applies 30% Advance + Net 30 to Acme Corp, TechNova, and Globex.
-              </p>
+
+              <div>
+                <div className="flex items-center justify-between text-xs font-bold text-[#1a1c1a] mb-1.5">
+                  <label htmlFor="discount-slider">Early Payment 2/10 Adoption</label>
+                  <span className="text-[#84340e]">{earlyPayAdoption}%</span>
+                </div>
+                <input
+                  id="discount-slider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="10"
+                  value={earlyPayAdoption}
+                  onChange={(e) => setEarlyPayAdoption(Number(e.target.value))}
+                  className="w-full accent-[#84340e] cursor-pointer"
+                />
+              </div>
             </div>
 
-            {/* Slider 2: Early Pay Discount Adoption */}
-            <div className="p-3.5 rounded-2xl bg-[#faf5ee] border border-[#d8d0c8]/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#3a302a]">2/10 Net 30 Adoption Rate</span>
-                <span className="text-xs font-bold text-[#c2652a]">{simDiscountAdoption}%</span>
+            {/* Calculated Result Output */}
+            <div className="p-4 rounded-xl bg-[#faf9f6] border border-[#E5E1D8] flex flex-col justify-between space-y-3">
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-[#6B665F]">
+                    UNLOCKED CAPITAL
+                  </span>
+                  <div className="text-xl font-extrabold text-[#2d5738]">
+                    +₹{workingCapitalGain}L
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-[#6B665F]">
+                    DSO REDUCTION
+                  </span>
+                  <div className="text-xl font-extrabold text-[#1a1c1a]">
+                    -{dsoReduction} Days
+                  </div>
+                </div>
               </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                value={simDiscountAdoption}
-                onChange={(e) => setSimDiscountAdoption(Number(e.target.value))}
-                className="w-full accent-[#c2652a] cursor-pointer"
-              />
-              <p className="text-[11px] text-[#605850]">
-                Percentage of enterprise buyers taking the 2% 10-day early settlement incentive.
-              </p>
-            </div>
 
-            {/* Result Box */}
-            <div className="p-4 rounded-2xl bg-[#fbe8d8]/50 border border-[#c2652a]/30 space-y-1">
-              <div className="text-[10px] uppercase font-bold text-[#c2652a]">Simulation Outcome</div>
-              <div className="font-['EB_Garamond',serif] text-2xl font-bold text-[#3a302a]">
-                +${simulatedGain.toLocaleString()}
-              </div>
-              <p className="text-[11px] text-[#605850]">
-                Instant working capital injected directly into operational cash flow without debt.
+              <p className="text-[11px] text-[#6B665F] leading-snug">
+                Restructuring these terms reduces credit default probability by 38% and accelerates operating cash flow.
               </p>
             </div>
           </div>
+        )}
+      </div>
 
-          <button
-            onClick={() => {
-              const b = buyers.find((x) => x.id === "buyer_technova") || buyers[0];
-              onStartNegotiation(b);
-            }}
-            className="w-full py-3 px-4 rounded-xl bg-[#c2652a] hover:bg-[#a8521d] text-white text-xs font-bold shadow-md shadow-[#c2652a]/20 transition-all flex items-center justify-center gap-2"
-          >
-            <span className="material-symbols-outlined text-[16px]">handshake</span>
-            <span>Execute Term Negotiations</span>
-          </button>
+      {/* Bottom CTA Banner */}
+      <div className="p-6 rounded-2xl bg-white border border-[#E5E1D8] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-bold text-[#1a1c1a]">Ready to optimize?</h3>
+          <p className="text-xs text-[#6B665F] mt-0.5">
+            Start by renegotiating your highest impact account: Acme Corp.
+          </p>
         </div>
+
+        <PrimaryButton
+          onClick={() => {
+            if (acmeBuyer) onStartNegotiation(acmeBuyer);
+            setActiveView("negotiation");
+          }}
+          icon={ArrowRight}
+          iconPosition="right"
+          className="self-start sm:self-auto"
+        >
+          Begin Renegotiation
+        </PrimaryButton>
       </div>
     </div>
   );
